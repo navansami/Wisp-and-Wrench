@@ -1,5 +1,5 @@
 import { audio } from "./audio";
-import type { Upgrades } from "./player";
+import { WEAPONS, type Upgrades, type WeaponId } from "./player";
 
 type Btn = [string, () => void, string?];
 
@@ -74,7 +74,7 @@ export class Screens {
       <p class="small">${stats}</p>`, [["Keep Exploring", onAgain]]);
   }
 
-  workbench(scrap: number, up: Upgrades, onBuy: (k: keyof Upgrades) => void, onClose: () => void) {
+  workbench(scrap: number, up: Upgrades, owned: WeaponId[], onBuy: (k: keyof Upgrades) => void, onBuyWeapon: (w: WeaponId) => void, onClose: () => void) {
     const items: [keyof Upgrades, string, string][] = [
       ["damage", "Overcharged Coils", "+30% blaster & punch damage"],
       ["rate", "Rapid Capacitor", "+22% fire rate"],
@@ -87,7 +87,16 @@ export class Screens {
       return `<div class="up"><div><div class="name">${name} <span class="pips">${"■".repeat(lvl)}${"□".repeat(4 - lvl)}</span></div><div class="desc">${desc}</div></div>
         <button class="btn" data-k="${k}" ${max || scrap < c ? "disabled style='opacity:.4'" : ""}>${max ? "MAX" : `⚙ ${c}`}</button></div>`;
     }).join("");
-    this.screen(`<div class="panel"><h2>WORKBENCH</h2><p class="small">Scrap: ⚙ ${scrap} · Battery and integrity restore while you're inside.</p>${rows}</div>`, [["Back to the streets", onClose]]);
+    const guns = Object.values(WEAPONS).filter(w => w.cost > 0).map(w => {
+      const have = owned.includes(w.id);
+      return `<div class="up"><div><div class="name">${w.name}</div><div class="desc">${w.desc}</div></div>
+        <button class="btn" data-w="${w.id}" ${have || scrap < w.cost ? "disabled style='opacity:.4'" : ""}>${have ? "OWNED" : `⚙ ${w.cost}`}</button></div>`;
+    }).join("");
+    this.screen(`<div class="panel"><h2>WORKBENCH</h2><p class="small">Scrap: ⚙ ${scrap} · Battery and integrity restore while you're inside.</p>${rows}<h2 style="margin-top:14px">WEAPONS</h2>${guns}</div>`, [["Back to the streets", onClose]]);
+    this.el.querySelectorAll("[data-w]").forEach(b => b.addEventListener("click", () => {
+      const id = (b as HTMLElement).dataset.w as WeaponId;
+      if (!owned.includes(id) && scrap >= WEAPONS[id].cost) onBuyWeapon(id);
+    }));
     this.el.querySelectorAll("[data-k]").forEach(b => b.addEventListener("click", () => {
       const k = (b as HTMLElement).dataset.k as keyof Upgrades;
       if (scrap >= cost(up[k]) && up[k] < 4) onBuy(k);

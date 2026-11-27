@@ -28,6 +28,16 @@ export interface City {
 export const blockCenter = (i: number, j: number) =>
   new THREE.Vector2((i - (GRID - 1) / 2) * CELL, (j - (GRID - 1) / 2) * CELL);
 
+export const DISTRICTS = [
+  ["Choke Yards", "Ashline", "Foundry Gate"],
+  ["Rust Hollow", "Overseer Plaza", "Neon Shelf"],
+  ["The Drowned Blocks", "Low Market", "Cinder Row"],
+];
+export function districtAt(x: number, z: number) {
+  const f = (v: number) => Math.max(0, Math.min(2, Math.floor((v + HALF) / (HALF * 2 / 3))));
+  return DISTRICTS[f(z)][f(x)];
+}
+
 const DISTRICT_NAMES = ["Ashline", "Cinder Row", "Low Market", "Foundry Gate", "The Drowned Blocks", "Rust Hollow", "Neon Shelf", "Choke Yards"];
 
 // ------------------------------------------------------------------ textures

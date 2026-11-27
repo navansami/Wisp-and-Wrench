@@ -4,12 +4,12 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { buildCity, CELL, GRID, HALF, ROAD, type City, type Plaza } from "./city";
+import { buildCity, CELL, districtAt, GRID, HALF, ROAD, type City, type Plaza } from "./city";
 import { Ash, Flashes, Particles, Projectiles, type Shot } from "./fx";
 import { Input } from "./input";
 import { audio } from "./audio";
 import type { Models } from "./models";
-import { Player, type Upgrades } from "./player";
+import { Player, WEAPONS, type Upgrades, type WeaponId } from "./player";
 import { Enemy, type EnemyKind, type World } from "./enemies";
 import { Hud, worldToScreen, type MapMarker } from "./hud";
 import { Screens, upgradeCost } from "./screens";
@@ -25,9 +25,9 @@ const QUALITY = [
 const SAVE_KEY = "rustwake-save-v1";
 const DAY_LENGTH = 420; // seconds per full day/night cycle
 
-interface Save { towers: string[]; scrap: number; up: Upgrades; safehouse: string; kills: number; time: number; won: boolean }
+interface Save { towers: string[]; scrap: number; up: Upgrades; safehouse: string; kills: number; time: number; won: boolean; weapons?: WeaponId[]; weapon?: WeaponId }
 
-type Mode = "title" | "play" | "pause" | "dead" | "bench" | "victory";
+type Mode = "title" | "play" | "pause" | "dead" | "bench" | "victory" | "map";
 
 export class Game implements World {
   renderer: THREE.WebGLRenderer;
@@ -70,6 +70,25 @@ export class Game implements World {
   private hintFlags = new Set<string>();
   private camForward = new THREE.Vector3();
   private lastSafe = false;
+  private district = "";
+  private lastMarkers: MapMarker[] = [];
+
+  private openMap() {
+    if (this.mode !== "play") return;
+    this.mode = "map";
+    document.exitPointerLock?.();
+    this.input.showTouch(false);
+    const caches = this.caches.filter(c => !c.open).map(c => ({ x: c.pos.x, z: c.pos.z, color: "#f4c542", shape: "dot" as const, size: 4 }));
+    this.hud.drawFullMap(this.player.pos.x, this.player.pos.z, this.yaw, [...this.lastMarkers.filter(m => m.shape !== "dot"), ...caches]);
+    this.hud.showMap(true);
+    audio.play("ui");
+  }
+
+  private closeMap() {
+    if (this.mode !== "map") return;
+    this.hud.showMap(false);
+    this.resume();
+  }
 
   constructor(private canvas: HTMLCanvasElement, ui: HTMLElement, private models: Models) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
@@ -104,12 +123,14 @@ export class Game implements World {
 
     this.player = new Player(models, this.scene, this.col, {
       findTarget: (o, d) => this.findTarget(o, d),
-      shoot: (from, dir, dmg) => this.playerShoot(from, dir, dmg),
+      shoot: (from, dir, dmg, speed, life, first) => this.playerShoot(from, dir, dmg, speed, life, first),
       melee: (c, f, dmg) => this.melee(c, f, dmg),
       onDamaged: a => { this.hud.hurt(a); this.cameraShake(0.15 + a / 60); navigator.vibrate?.(30); },
       onDeath: () => this.onPlayerDeath(),
     });
     this.hud = new Hud(ui, this.city.minimap);
+    this.hud.mapEl.addEventListener("click", () => this.closeMap());
+    document.getElementById("minimap")!.addEventListener("click", () => this.openMap());
     this.screens = new Screens(ui);
     this.save = this.loadSave();
     this.applySave(false);
@@ -196,6 +217,8 @@ export class Game implements World {
     this.save.scrap = this.player.scrap;
     this.save.up = { ...this.player.up };
     this.save.kills = this.kills;
+    this.save.weapons = [...this.player.owned];
+    this.save.weapon = this.player.weapon;
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch { /* ignore */ }
   }
 
@@ -212,6 +235,8 @@ export class Game implements World {
     this.player.scrap = this.save.scrap;
     this.player.up = { ...this.save.up };
     this.kills = this.save.kills;
+    this.player.owned = this.save.weapons?.length ? [...this.save.weapons] : ["blaster"];
+    this.player.setWeapon(this.save.weapon && this.player.owned.includes(this.save.weapon) ? this.save.weapon : "blaster");
     this.finale = { t: 0, active: false, done: this.save.won };
     for (const e of this.enemies) e.dispose(this.scene);
     this.enemies = [];
@@ -293,13 +318,21 @@ export class Game implements World {
     this.mode = "bench";
     document.exitPointerLock?.();
     this.input.showTouch(false);
-    const refresh = () => this.screens.workbench(this.player.scrap, this.player.up, k => {
+    const refresh = () => this.screens.workbench(this.player.scrap, this.player.up, this.player.owned, k => {
       const c = upgradeCost(this.player.up[k]);
       this.player.scrap -= c;
       this.player.up[k]++;
       if (k === "armor") this.player.hp = this.player.maxHp;
       if (k === "battery") this.player.battery = this.player.maxBattery;
       audio.play("upgrade");
+      this.writeSave();
+      refresh();
+    }, w => {
+      this.player.scrap -= WEAPONS[w].cost;
+      this.player.owned.push(w);
+      this.player.setWeapon(w);
+      audio.play("upgrade");
+      this.hud.hint(this.input.touch ? "Tap SWAP to change weapons" : "Press X or scroll to swap weapons", 4);
       this.writeSave();
       refresh();
     }, () => this.resume());
@@ -328,8 +361,9 @@ export class Game implements World {
     return best ? { point: best.center(), id: best } : null;
   }
 
-  private playerShoot(from: THREE.Vector3, dir: THREE.Vector3, dmg: number) {
-    this.shots.fire(from, dir, 95, dmg, true, 0.6);
+  private playerShoot(from: THREE.Vector3, dir: THREE.Vector3, dmg: number, speed: number, life: number, first: boolean) {
+    this.shots.fire(from, dir, speed, dmg, true, life);
+    if (!first) return;
     this.flashes.flash(from, 0xffb050, 1.2, 5);
     this.parts.burst(from, 2, new THREE.Color(1, 0.75, 0.35), 3, 0.06, 0.1, 0.2, 0);
     audio.play("shot");
@@ -370,8 +404,9 @@ export class Game implements World {
       for (const e of this.enemies) {
         if (!e.alive) continue;
         const c = e.center();
-        if (sphereHit(c, e.kind === "enforcer" ? 1.3 : e.kind === "drone" ? 0.85 : 0.75)) {
+        if (sphereHit(c, e.kind === "enforcer" ? 1.3 : e.kind === "drone" ? 0.85 : e.kind === "seeker" ? 0.6 : 0.75)) {
           e.hit(s.damage, from, this);
+          this.hud.hitMarker(!e.alive);
           this.parts.burst(c, 6, new THREE.Color(1, 0.8, 0.4), 6, 0.2, 0.3, 0.3);
           audio.play("hit", 0, flatDist(c, this.player.pos));
           return true;
@@ -417,6 +452,25 @@ export class Game implements World {
 
   cameraShake(a: number) { this.shake = Math.min(1, this.shake + a); }
 
+  explode(at: THREE.Vector3, radius: number, playerDmg: number, enemyDmg: number) {
+    this.parts.burst(at, 60, new THREE.Color(1, 0.5, 0.12), 13, 0.45, 0.8, 0.6);
+    this.parts.burst(at, 26, new THREE.Color(1, 0.9, 0.6), 7, 0.9, 0.35, 0.3, 0);
+    this.parts.burst(at, 20, new THREE.Color(0.3, 0.27, 0.25), 3.5, 1.8, 1.8, 1, 1.5, 0.35);
+    this.flashes.flash(at, 0xff7a2c, 12, 14);
+    const d = flatDist(at, this.player.pos);
+    this.cameraShake(clamp(1.2 - d / 25, 0.1, 0.8));
+    audio.play("explode", 0, d);
+    if (d < radius && this.player.alive) {
+      this.player.hurt(playerDmg * (1 - (d / radius) * 0.6));
+      this.player.vel.add(this.player.pos.clone().sub(at).setY(0).normalize().multiplyScalar(9)).setY(5);
+    }
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const ed = e.center().distanceTo(at);
+      if (ed < radius) e.hit(enemyDmg * (1 - (ed / radius) * 0.5), at, this);
+    }
+  }
+
   // ================================================================ spawning
 
   private isNight() { return this.dayT > 0.62 && this.dayT < 0.95; }
@@ -448,13 +502,15 @@ export class Game implements World {
     // despawn far, idle enemies
     for (const e of this.enemies) if (e.alive && !e.alert && flatDist(e.pos, this.player.pos) > 120) { e.alive = false; e.removed = true; }
     if (this.player.safe || this.finale.active) return;
+    if (this.save.time < 40) return; // a quiet first minute to learn the controls
     const online = this.towers.filter(t => t.state === "online").length;
     const night = this.isNight();
     const count = (k: EnemyKind) => this.enemies.filter(e => e.alive && e.kind === k).length;
-    const want = { rogue: 4 + online + (night ? 3 : 0), drone: 2 + Math.floor(online / 2) + (night ? 2 : 0), enforcer: night || online >= 3 ? 1 : 0 };
+    const want = { rogue: 4 + online + (night ? 3 : 0), drone: 2 + Math.floor(online / 2) + (night ? 2 : 0), enforcer: night || online >= 3 ? 1 : 0, seeker: 1 + (online >= 1 ? 2 : 0) + (night ? 1 : 0) };
     const total = this.enemies.filter(e => e.alive).length;
     if (total >= (this.input.touch ? 11 : 14)) return;
-    for (const k of ["rogue", "drone", "enforcer"] as EnemyKind[]) if (count(k) < want[k]) { this.spawnAround(k); break; }
+    const order = (["rogue", "drone", "seeker", "enforcer"] as EnemyKind[]).sort(() => Math.random() - 0.5);
+    for (const k of order) if (count(k) < want[k]) { this.spawnAround(k); break; }
   }
 
   // ================================================================ objectives
@@ -492,7 +548,7 @@ export class Game implements World {
           t.waveT = 7;
           const online = this.towers.filter(x => x.state === "online").length;
           const tp = new THREE.Vector3(t.plaza.x, 0, t.plaza.z);
-          for (let i = 0; i < 2 + online; i++) { const e = this.spawnAround(Math.random() < 0.35 ? "drone" : "rogue", 26, 40, tp); if (e) e.alert = true; }
+          for (let i = 0; i < 2 + online; i++) { const r = Math.random(); const e = this.spawnAround(r < 0.3 ? "drone" : r < 0.5 ? "seeker" : "rogue", 26, 40, tp); if (e) e.alert = true; }
           if (online >= 2 && Math.random() < 0.5) { const e = this.spawnAround("enforcer", 28, 40, tp); if (e) e.alert = true; }
         }
         this.hud.uplinkProgress(true, t.progress, inside ? `UPLINKING ${t.plaza.name.toUpperCase()} — HOLD THE AREA` : "SIGNAL LOST — RETURN TO THE RELAY");
@@ -536,7 +592,7 @@ export class Game implements World {
         this.hud.uplinkProgress(true, this.finale.t / 75, sd < 30 ? "BROADCASTING — SURVIVE" : "TOO FAR — RETURN TO THE SPIRE");
         if (Math.floor(this.finale.t / 6) !== Math.floor((this.finale.t - dt) / 6)) {
           const sp = new THREE.Vector3(this.spire.x, 0, this.spire.z);
-          for (let i = 0; i < 4; i++) { const e = this.spawnAround(Math.random() < 0.4 ? "drone" : "rogue", 24, 38, sp); if (e) e.alert = true; }
+          for (let i = 0; i < 4; i++) { const r = Math.random(); const e = this.spawnAround(r < 0.35 ? "drone" : r < 0.55 ? "seeker" : "rogue", 24, 38, sp); if (e) e.alert = true; }
           if (Math.floor(this.finale.t / 6) % 3 === 0) { const e = this.spawnAround("enforcer", 26, 36, sp); if (e) e.alert = true; }
         }
         if (this.finale.t >= 75) {
@@ -674,6 +730,10 @@ export class Game implements World {
   private updateHud(dt: number) {
     const pl = this.player;
     this.hud.setStats(pl.hp, pl.maxHp, pl.battery, pl.maxBattery, pl.scrap);
+    this.hud.weapon(pl.wpn.name, pl.owned.length);
+    this.input.setButtonVisible("swap", pl.owned.length > 1);
+    const dn = districtAt(pl.pos.x, pl.pos.z);
+    if (dn !== this.district) { if (this.district) this.hud.district(dn); this.district = dn; }
     this.hud.update(dt, pl.hp / pl.maxHp < 0.3);
     const t = pl.target;
     this.hud.lockOn(t ? worldToScreen(t.point, this.camera, innerWidth, innerHeight) : null);
@@ -684,6 +744,7 @@ export class Game implements World {
     for (const c of this.caches) if (!c.open && flatDist(c.pos, pl.pos) < 70) markers.push({ x: c.pos.x, z: c.pos.z, color: "#f4c542", shape: "dot", size: 3 });
     for (const e of this.enemies) if (e.alive && flatDist(e.pos, pl.pos) < 60) markers.push({ x: e.pos.x, z: e.pos.z, color: e.alert ? "#ff2d4a" : "#a33", shape: "dot", size: e.kind === "enforcer" ? 6 : 4 });
     this.hud.drawMap(pl.pos.x, pl.pos.z, this.yaw, markers, this.city.plazas);
+    this.lastMarkers = markers;
   }
 
   private adaptQuality(dt: number) {
@@ -703,8 +764,8 @@ export class Game implements World {
   tick = () => {
     const dt = Math.min(this.clock.getDelta(), 1 / 20);
     this.time += dt;
-    if (this.input.take("pause")) { if (this.mode === "play") this.pause(); else if (this.mode === "pause") this.resume(); }
-    if (this.input.take("map")) { /* reserved for a full-screen map */ }
+    if (this.input.take("pause")) { if (this.mode === "play") this.pause(); else if (this.mode === "pause") this.resume(); else if (this.mode === "map") this.closeMap(); }
+    if (this.input.take("map")) { if (this.mode === "play") this.openMap(); else this.closeMap(); }
     const sim = this.mode === "play" || this.mode === "dead" || this.mode === "title";
     if (sim) {
       const simDt = this.mode === "title" ? dt * 0.4 : dt;

@@ -40,6 +40,7 @@ export class Input {
       if (document.pointerLockElement === canvas) { this.lookDX += e.movementX; this.lookDY += e.movementY; }
     });
     canvas.addEventListener("contextmenu", e => e.preventDefault());
+    canvas.addEventListener("wheel", () => { if (this.enabled) this.tap("swap"); }, { passive: true });
     addEventListener("touchstart", () => { if (!this.touch) { this.touch = true; this.buildTouch(); } }, { passive: true, once: true });
     if (this.touch) this.buildTouch();
   }
@@ -62,7 +63,7 @@ export class Input {
 
   private keyPress(k: string) {
     const map: Record<string, string> = {
-      Space: "jump", ShiftLeft: "dash", KeyQ: "melee", KeyF: "melee", KeyE: "interact", Escape: "pause", KeyP: "pause", KeyM: "map", KeyR: "interact",
+      Space: "jump", ShiftLeft: "dash", KeyQ: "melee", KeyF: "melee", KeyE: "interact", Escape: "pause", KeyP: "pause", KeyM: "map", KeyR: "interact", KeyX: "swap", Tab: "swap", Digit1: "swap",
     };
     if (map[k]) this.tap(map[k]);
   }
@@ -176,6 +177,8 @@ export class Input {
     btn("jump", "JUMP", 140, 26, 64);
     btn("melee", "PUNCH", 26, 146, 64);
     btn("dash", "DASH", 120, 110, 58);
+    const swap = btn("swap", "SWAP", 196, 150, 52);
+    swap.classList.add("hidden");
     const inter = btn("interact", "USE", 210, 60, 58);
     inter.classList.add("hidden");
     const pause = btn("pause", "II", 0, 0, 46);

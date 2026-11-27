@@ -6,12 +6,13 @@ import type { Player } from "./player";
 import { audio } from "./audio";
 import { damp, dampAngle, flatDist } from "./util";
 
-export type EnemyKind = "rogue" | "drone" | "enforcer";
+export type EnemyKind = "rogue" | "drone" | "enforcer" | "seeker";
 
 const STATS: Record<EnemyKind, { hp: number; speed: number; radius: number; height: number; scrap: number; sight: number }> = {
   rogue: { hp: 55, speed: 5.6, radius: 0.45, height: 1.75, scrap: 3, sight: 30 },
   drone: { hp: 30, speed: 7, radius: 0.7, height: 0.8, scrap: 2, sight: 38 },
   enforcer: { hp: 340, speed: 2.7, radius: 1.0, height: 3.1, scrap: 14, sight: 40 },
+  seeker: { hp: 16, speed: 9.5, radius: 0.4, height: 0.7, scrap: 1, sight: 34 },
 };
 
 export interface World {
@@ -23,7 +24,12 @@ export interface World {
   dropLoot(at: THREE.Vector3, scrap: number, battery: boolean): void;
   onKill(e: Enemy): void;
   cameraShake(a: number): void;
+  explode(at: THREE.Vector3, radius: number, playerDmg: number, enemyDmg: number): void;
 }
+
+const seekerShell = new THREE.MeshStandardMaterial({ color: "#26282c", roughness: 0.35, metalness: 0.8, emissive: new THREE.Color("#ff2030"), emissiveIntensity: 0 });
+const seekerGeo = new THREE.IcosahedronGeometry(0.34, 1);
+const spikeGeo = new THREE.ConeGeometry(0.07, 0.28, 5);
 
 export class Enemy {
   root = new THREE.Group();
@@ -44,6 +50,8 @@ export class Enemy {
   burst = 0;
   attackT = -1;
   hover = 3.5 + Math.random() * 2;
+  armed = -1;
+  private core?: THREE.MeshBasicMaterial;
   spawnFade = 0;
   removed = false;
   private visorMats: THREE.MeshStandardMaterial[] = [];
@@ -52,7 +60,25 @@ export class Enemy {
   constructor(public kind: EnemyKind, models: Models, scene: THREE.Scene, at: THREE.Vector3) {
     const s = STATS[kind];
     this.hp = this.maxHp = s.hp;
-    if (kind === "drone") {
+    if (kind === "seeker") {
+      this.body = new THREE.Group();
+      const shell = new THREE.Mesh(seekerGeo, seekerShell.clone());
+      shell.castShadow = true;
+      this.visorMats.push(shell.material as THREE.MeshStandardMaterial);
+      this.body.add(shell);
+      for (let k = 0; k < 8; k++) {
+        const s = new THREE.Mesh(spikeGeo, shell.material);
+        const d = new THREE.Vector3(Math.sin(k * 2.4) * Math.cos(k), Math.cos(k * 2.4), Math.sin(k * 1.7)).normalize();
+        s.position.copy(d).multiplyScalar(0.36);
+        s.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+        this.body.add(s);
+      }
+      this.core = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.1, 0.1).multiplyScalar(3), toneMapped: false });
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), this.core);
+      core.position.z = 0.25;
+      this.body.add(core);
+      this.body.position.y = 0.38;
+    } else if (kind === "drone") {
       this.body = cloneStatic(models.drone, 1.3);
       this.body.traverse(o => {
         const m = o as THREE.Mesh;
@@ -97,6 +123,7 @@ export class Enemy {
 
   /** Center of mass for aiming / hit tests. */
   center(out = new THREE.Vector3()) {
+    if (this.kind === "seeker") return out.copy(this.pos).setY(this.pos.y + 0.38);
     return out.copy(this.pos).setY(this.kind === "drone" ? this.pos.y + 0.2 : this.pos.y + this.stats.height * 0.55);
   }
 
@@ -114,6 +141,13 @@ export class Enemy {
     this.alive = false;
     this.dead = 0;
     const c = this.center();
+    if (this.kind === "seeker") {
+      this.removed = true;
+      w.dropLoot(c, this.stats.scrap, Math.random() < 0.15);
+      w.onKill(this);
+      w.explode(c, 4.5, 30, 60);   // chain reactions welcome
+      return;
+    }
     const big = this.kind === "enforcer";
     w.parts.burst(c, big ? 70 : 30, new THREE.Color(1, 0.55, 0.15), big ? 14 : 9, 0.35, 0.9, 0.6);
     w.parts.burst(c, big ? 30 : 12, new THREE.Color(0.35, 0.3, 0.28), 4, 1.4, 1.6, 0.8, 1.5, 0.35);
@@ -160,7 +194,27 @@ export class Enemy {
     const desired = new THREE.Vector3();
     let face = this.facing;
 
-    if (this.kind === "drone") {
+    if (this.kind === "seeker") {
+      if (this.alert && p.alive) {
+        desired.copy(toP).setY(0);
+        if (desired.lengthSq() > 0.01) desired.normalize().multiplyScalar(this.armed >= 0 ? 2 : this.stats.speed);
+        face = Math.atan2(toP.x, toP.z);
+        if (dist < 2.3 && this.armed < 0) { this.armed = 0.55; audio.play("alarm"); }
+      } else this.wanderGoal(desired, 1.5);
+      if (this.armed >= 0) {
+        this.armed -= dt;
+        if (this.armed < 0) { this.hp = 0; this.die(w); return; }
+      }
+      const blink = this.armed >= 0 ? 30 : this.alert ? 10 : 3;
+      if (this.core) this.core.color.setRGB(1, 0.1, 0.1).multiplyScalar(Math.sin(this.t * blink) > 0 ? 4 : 0.6);
+      this.vel.x = damp(this.vel.x, desired.x, 6, dt);
+      this.vel.z = damp(this.vel.z, desired.z, 6, dt);
+      this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
+      this.pos.y = w.col.resolve(this.pos, 0.4, 0.7, 0.4);
+      this.body.rotation.x += Math.hypot(this.vel.x, this.vel.z) * dt * 2.5;
+      this.root.rotation.y = Math.atan2(this.vel.x, this.vel.z);
+      return;
+    } else if (this.kind === "drone") {
       if (this.alert && p.alive) {
         // orbit the player at range and strafe
         const ang = Math.atan2(this.pos.x - p.pos.x, this.pos.z - p.pos.z) + this.orbit * 0.6 * dt * 2;

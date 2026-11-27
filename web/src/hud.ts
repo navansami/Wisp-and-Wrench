@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { HALF, type Plaza } from "./city";
+import { DISTRICTS, HALF, type Plaza } from "./city";
 
 export interface MapMarker { x: number; z: number; color: string; shape: "dot" | "diamond" | "square" | "ring"; size?: number }
 
@@ -16,6 +16,13 @@ export class Hud {
   private lock: HTMLElement;
   private uplink: HTMLElement; private uplinkBar: HTMLElement; private uplinkLabel: HTMLElement;
   private map: HTMLCanvasElement; private mctx: CanvasRenderingContext2D;
+  private cross!: HTMLElement;
+  private districtEl!: HTMLElement;
+  private weaponEl!: HTMLElement;
+  private districtTimer = 0;
+  private hitT = 0;
+  mapEl: HTMLDivElement;
+  private mapCanvas: HTMLCanvasElement;
   private toastTimer = 0;
   private hintTimer = 0;
   private hurtLevel = 0;
@@ -33,7 +40,9 @@ export class Hud {
       </div>
       <div class="objective" data-obj></div>
       <canvas id="minimap" width="300" height="300"></canvas>
-      <div class="crosshair"></div>
+      <div class="crosshair" data-cross></div>
+      <div class="district" data-district style="opacity:0"></div>
+      <div class="weapon" data-weapon></div>
       <div class="lockon" data-lock style="opacity:0"></div>
       <div class="uplink hidden" data-up><div data-up-l>UPLINK</div><div class="bar"><i data-up-b></i></div></div>
       <div class="toast" data-toast style="opacity:0"><div class="big"></div><div class="sub"></div></div>
@@ -49,6 +58,13 @@ export class Hud {
     this.uplink = q("[data-up]"); this.uplinkBar = q("[data-up-b]"); this.uplinkLabel = q("[data-up-l]");
     this.map = this.el.querySelector("#minimap") as HTMLCanvasElement;
     this.mctx = this.map.getContext("2d")!;
+    this.cross = q("[data-cross]"); this.districtEl = q("[data-district]"); this.weaponEl = q("[data-weapon]");
+    this.mapEl = document.createElement("div");
+    this.mapEl.className = "mapov hidden";
+    this.mapEl.innerHTML = `<canvas width="1024" height="1024"></canvas>
+      <div class="legend"><span style="color:#46f0ff">◆ relay online</span><span style="color:#ff5a3c">◆ relay dormant</span><span style="color:#4dff88">■ safehouse</span><span style="color:#ff2d4a">◯ the Spire</span><span style="color:#f4c542">• cache</span><span class="small">tap / M to close</span></div>`;
+    ui.appendChild(this.mapEl);
+    this.mapCanvas = this.mapEl.querySelector("canvas")!;
   }
 
   show(on: boolean) { this.el.classList.toggle("hidden", !on); }
@@ -79,6 +95,52 @@ export class Hud {
     this.hintTimer = time;
   }
 
+  hitMarker(kill: boolean) {
+    this.cross.classList.remove("hit", "kill");
+    void this.cross.offsetWidth;
+    this.cross.classList.add(kill ? "kill" : "hit");
+    this.hitT = kill ? 0.35 : 0.12;
+  }
+
+  district(name: string) {
+    this.districtEl.textContent = name.toUpperCase();
+    this.districtEl.style.opacity = "1";
+    this.districtTimer = 3;
+  }
+
+  weapon(name: string, owned: number) {
+    const t = owned > 1 ? `${name} ⇄` : name;
+    if (this.weaponEl.textContent !== t) this.weaponEl.textContent = t;
+  }
+
+  showMap(on: boolean) { this.mapEl.classList.toggle("hidden", !on); }
+
+  drawFullMap(px: number, pz: number, yaw: number, markers: MapMarker[]) {
+    const c = this.mapCanvas, g = c.getContext("2d")!, S = c.width;
+    const base = this.minimapBase, k = S / base.width, toPx = (v: number) => (v + HALF + 20) * (base.width / (HALF * 2 + 40)) * k;
+    g.clearRect(0, 0, S, S);
+    g.drawImage(base, 0, 0, S, S);
+    g.font = "600 26px Rajdhani, sans-serif"; g.textAlign = "center"; g.fillStyle = "rgba(255,217,168,0.55)";
+    DISTRICTS.forEach((row, j) => row.forEach((name, i) => {
+      const cx = -HALF + (i + 0.5) * (HALF * 2 / 3), cz = -HALF + (j + 0.5) * (HALF * 2 / 3);
+      g.fillText(name.toUpperCase(), toPx(cx), toPx(cz) - 60);
+    }));
+    for (const m of markers) {
+      const x = toPx(m.x), y = toPx(m.z), s = (m.size ?? 4) * 1.6;
+      g.fillStyle = m.color; g.strokeStyle = m.color; g.lineWidth = 3;
+      if (m.shape === "dot") { g.beginPath(); g.arc(x, y, s * 0.5, 0, Math.PI * 2); g.fill(); }
+      else if (m.shape === "square") g.fillRect(x - s, y - s, s * 2, s * 2);
+      else if (m.shape === "ring") { g.beginPath(); g.arc(x, y, s, 0, Math.PI * 2); g.stroke(); }
+      else { g.beginPath(); g.moveTo(x, y - s * 1.3); g.lineTo(x + s, y); g.lineTo(x, y + s * 1.3); g.lineTo(x - s, y); g.closePath(); g.fill(); }
+    }
+    g.save();
+    g.translate(toPx(px), toPx(pz));
+    g.rotate(-yaw);
+    g.fillStyle = "#fff"; g.strokeStyle = "#000"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(0, -16); g.lineTo(11, 12); g.lineTo(0, 5); g.lineTo(-11, 12); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+  }
+
   hurt(amount: number) { this.hurtLevel = Math.min(1, this.hurtLevel + amount / 25); }
 
   uplinkProgress(on: boolean, frac = 0, label = "UPLINK") {
@@ -99,6 +161,10 @@ export class Hud {
     this.hintTimer -= dt;
     if (this.hintTimer <= 0) this.hintEl.style.opacity = "0";
     this.hurtLevel = Math.max(0, this.hurtLevel - dt * 1.5);
+    this.districtTimer -= dt;
+    if (this.districtTimer <= 0) this.districtEl.style.opacity = "0";
+    this.hitT -= dt;
+    if (this.hitT <= 0) this.cross.classList.remove("hit", "kill");
     const pulse = lowHp ? 0.35 + Math.sin(performance.now() / 200) * 0.15 : 0;
     this.vign.style.opacity = `${Math.max(this.hurtLevel, pulse)}`;
   }
