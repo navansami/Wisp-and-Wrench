@@ -173,3 +173,7 @@ html, body {
   border-color: rgba(255, 200, 120, 0.7); animation: fspulse 2s ease-in-out infinite;
 }
 @keyframes fspulse { 50% { box-shadow: 0 0 14px rgba(255, 170, 90, 0.7); } }
+
+.district { text-align: center; }
+.district small { display: block; letter-spacing: 0.12em; font-family: "Rajdhani"; font-weight: 600; font-size: 0.75em; color: rgba(233, 228, 216, 0.75); margin-top: 2px; text-transform: none; }
+.district::before, .district::after { content: none; }

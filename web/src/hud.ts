@@ -102,8 +102,8 @@ export class Hud {
     this.hitT = kill ? 0.35 : 0.12;
   }
 
-  district(name: string) {
-    this.districtEl.textContent = name.toUpperCase();
+  district(name: string, tag = "") {
+    this.districtEl.innerHTML = `${name.toUpperCase()}<small>${tag}</small>`;
     this.districtEl.style.opacity = "1";
     this.districtTimer = 3;
   }

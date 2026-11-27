@@ -23,6 +23,8 @@ export interface City {
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   streetLights: THREE.MeshBasicMaterial;
+  emitters: Emitter[];
+  water: THREE.MeshPhongMaterial;
 }
 
 export const blockCenter = (i: number, j: number) =>
@@ -37,6 +39,37 @@ export function districtAt(x: number, z: number) {
   const f = (v: number) => Math.max(0, Math.min(2, Math.floor((v + HALF) / (HALF * 2 / 3))));
   return DISTRICTS[f(z)][f(x)];
 }
+
+export type Ambient = "ash" | "embers" | "spores" | "rain" | "none";
+export interface Theme {
+  tag: string;                 // subtitle shown on arrival
+  tints: string[];             // facade palette
+  height: number;              // building height multiplier
+  ruin: number;                // chance a building is a ruin
+  signs: number;               // chance of a neon sign per building
+  strips: boolean;             // neon edge strips on towers
+  fog: string; fogDensity: number;
+  light: string;               // hemisphere sky tint
+  ground: string;              // ground tint
+  ambient: Ambient;
+  water?: boolean;
+  props?: "industrial" | "burned" | "toxic" | "regime" | "market" | "cinder" | "foundry";
+}
+
+export const THEMES: Record<string, Theme> = {
+  "Choke Yards": { tag: "The smokestacks never sleep", tints: ["#8a6a52", "#7a6656", "#94765a"], height: 0.55, ruin: 0.15, signs: 0.2, strips: false, fog: "#8a5e3a", fogDensity: 1.3, light: "#d29a62", ground: "#9a8670", ambient: "ash", props: "industrial" },
+  "Ashline": { tag: "Burned when the Overseer rose", tints: ["#4a4240", "#3e3a38", "#5a4a42"], height: 0.7, ruin: 0.55, signs: 0.08, strips: false, fog: "#6a3a26", fogDensity: 1.15, light: "#e08050", ground: "#5a5250", ambient: "embers", props: "burned" },
+  "Foundry Gate": { tag: "Where the Overseer builds its army", tints: ["#5e666e", "#6a6e70", "#585e64"], height: 0.85, ruin: 0.08, signs: 0.25, strips: false, fog: "#76604a", fogDensity: 1.1, light: "#d0a070", ground: "#86807a", ambient: "ash", props: "foundry" },
+  "Rust Hollow": { tag: "Nothing grows here anymore", tints: ["#7a5a3e", "#6e5236", "#806a4a"], height: 0.5, ruin: 0.42, signs: 0.12, strips: false, fog: "#5e6a3a", fogDensity: 1.25, light: "#b8c070", ground: "#76725a", ambient: "spores", props: "toxic" },
+  "Overseer Plaza": { tag: "Every window is watching", tints: ["#3a424e", "#34404a", "#42484f"], height: 1.3, ruin: 0, signs: 0.3, strips: true, fog: "#4e3a40", fogDensity: 1.0, light: "#c07a80", ground: "#80828a", ambient: "none", props: "regime" },
+  "Neon Shelf": { tag: "The lights stayed on. The people didn't", tints: ["#4a4458", "#3e4658", "#544a5e"], height: 1.15, ruin: 0.04, signs: 0.95, strips: true, fog: "#3e2c52", fogDensity: 1.1, light: "#9a70d0", ground: "#5e586c", ambient: "rain" },
+  "The Drowned Blocks": { tag: "The sea came in and never left", tints: ["#5a6a6c", "#4e5e62", "#66706e"], height: 0.7, ruin: 0.35, signs: 0.3, strips: false, fog: "#3a5658", fogDensity: 1.35, light: "#80b0b0", ground: "#4e5c5e", ambient: "rain", water: true },
+  "Low Market": { tag: "Scrap trades hands here — quietly", tints: ["#9a7a5a", "#a08060", "#8e7058"], height: 0.42, ruin: 0.1, signs: 0.7, strips: false, fog: "#7e5a3e", fogDensity: 1.0, light: "#e0a870", ground: "#9a8468", ambient: "ash", props: "market" },
+  "Cinder Row": { tag: "The ground still burns", tints: ["#5a3a32", "#4e3430", "#64463a"], height: 0.6, ruin: 0.45, signs: 0.18, strips: false, fog: "#743424", fogDensity: 1.2, light: "#ff8050", ground: "#4a3e3a", ambient: "embers", props: "cinder" },
+};
+export const themeAt = (x: number, z: number) => THEMES[districtAt(x, z)];
+
+export interface Emitter { x: number; y: number; z: number; kind: "smoke" | "fire" | "steam" }
 
 const DISTRICT_NAMES = ["Ashline", "Cinder Row", "Low Market", "Foundry Gate", "The Drowned Blocks", "Rust Hollow", "Neon Shelf", "Choke Yards"];
 
@@ -254,7 +287,20 @@ export function buildCity(seed = 7): City {
   gt.repeat.set(SIZE / CELL, SIZE / CELL);
   // align: texture cell origin = road center line at x = -HALF
   gt.offset.set(((-SIZE / 2 + HALF) / CELL) % 1, ((-SIZE / 2 + HALF) / CELL) % 1);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshStandardMaterial({ map: gt, roughness: 0.78, metalness: 0.1 }));
+  const groundGeo = new THREE.PlaneGeometry(SIZE, SIZE, 64, 64);
+  {
+    // vertex colours blend each district's ground tint (sampled around each vertex for soft borders)
+    const pos = groundGeo.attributes.position, cols = new Float32Array(pos.count * 3), tmp = new THREE.Color(), acc = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = -pos.getY(i);
+      acc.setRGB(0, 0, 0);
+      for (const [dx, dz] of [[-12, -12], [12, -12], [-12, 12], [12, 12], [0, 0]]) acc.add(tmp.set(themeAt(x + dx, z + dz).ground));
+      acc.multiplyScalar(1 / 5 / 0.62);
+      cols.set([acc.r, acc.g, acc.b], i * 3);
+    }
+    groundGeo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  }
+  const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ map: gt, roughness: 0.78, metalness: 0.1, vertexColors: true }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
@@ -264,6 +310,15 @@ export function buildCity(seed = 7): City {
   const nGeos: THREE.BufferGeometry[] = [];
   const beaconGeos: THREE.BufferGeometry[] = [];
   const lampGeos: THREE.BufferGeometry[] = [];
+  const glowGeos: THREE.BufferGeometry[] = [];   // vertex-coloured emissive (neon strips, string lights, toxic pools, fissures)
+  const emitters: Emitter[] = [];
+  let T: Theme = THEMES["Low Market"];
+  const glow = (g: THREE.BufferGeometry, col: string | THREE.Color, mul = 2.5) => {
+    const c = new THREE.Color(col).multiplyScalar(mul);
+    glowGeos.push(colorGeo(g.index ? g.toNonIndexed() : g, c));
+    const last = glowGeos[glowGeos.length - 1];
+    if (last.attributes.normal) last.deleteAttribute("normal");
+  };
   const atlas = signAtlas();
   neon.map = atlas.tex;
 
@@ -282,7 +337,7 @@ export function buildCity(seed = 7): City {
   };
 
   const addBuilding = (x: number, z: number, w: number, d: number, h: number, ruined: boolean) => {
-    const tint = r.pick(concrete).clone().multiplyScalar(r.range(0.8, 1.1));
+    const tint = new THREE.Color(r.pick(T.tints)).lerp(r.pick(concrete), 0.25).multiplyScalar(r.range(0.85, 1.12));
     if (ruined) tint.multiplyScalar(0.75);
     bGeos.push(buildingBox(w, h, d, x, 0, z, r.next(), Math.floor(r.next() * 4) / 4, tint, fac.metersW, fac.metersH));
     col.addCentered(x, z, w, d, h, 0, "building");
@@ -312,7 +367,14 @@ export function buildCity(seed = 7): City {
       }
     }
     // neon signs at street level
-    if (r.chance(0.55) && h > 12) {
+    // neon edge strips climbing the towers
+    if (T.strips && !ruined && h > 25) {
+      const col = r.pick(["#ff2d6f", "#2df0ff", "#b45cff", "#ff3df0", "#ff2030"]);
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) if (r.chance(0.6))
+        glow(new THREE.BoxGeometry(0.25, h * r.range(0.5, 0.95), 0.25).translate(x + sx * (w / 2 + 0.1), h * 0.45, z + sz * (d / 2 + 0.1)), col, 2.2);
+      if (r.chance(0.5)) glow(new THREE.BoxGeometry(w + 0.4, 0.3, d + 0.4).translate(x, h - 0.5, z), col, 1.6);
+    }
+    if (r.chance(T.signs) && h > 10) {
       const side = r.int(0, 3);
       const sw = r.range(3, 6), sh = sw * 0.75, sy = r.range(5, 14);
       const off = 0.15;
@@ -321,6 +383,105 @@ export function buildCity(seed = 7): City {
       if (side === 2) addSign(x + w / 2 + off, sy, z, sw, sh, Math.PI / 2);
       if (side === 3) addSign(x - w / 2 - off, sy, z, sw, sh, -Math.PI / 2);
     }
+  };
+
+  /** District set-pieces. Returns true when the block is fully claimed (no regular buildings). */
+  const decorate = (cx: number, cz: number): boolean => {
+    const inner = BLOCK - 8;
+    const rx = () => cx + r.range(-inner / 2, inner / 2), rz = () => cz + r.range(-inner / 2, inner / 2);
+    switch (T.props) {
+      case "industrial":
+      case "foundry": {
+        // smokestacks
+        for (let k = 0; k < r.int(1, 2); k++) {
+          const x = rx(), z = rz(), h = r.range(26, 48), rad = r.range(1.4, 2.4);
+          pGeos.push(colorGeo(new THREE.CylinderGeometry(rad * 0.8, rad, h, 12).translate(x, h / 2, z), new THREE.Color("#5e4a3e")));
+          pGeos.push(colorGeo(new THREE.CylinderGeometry(rad * 0.85, rad * 0.85, 1.2, 12).translate(x, h - 3, z), new THREE.Color("#8a3a2a")));
+          col.addCentered(x, z, rad * 2, rad * 2, h, 0, "building");
+          emitters.push({ x, y: h, z, kind: "smoke" });
+        }
+        // container stacks
+        const cc = ["#9a3a2a", "#2a5a7a", "#7a6a2a", "#3a6a4a", "#6a6a6a"];
+        for (let k = 0; k < r.int(2, 4); k++) {
+          const x = rx(), z = rz(), rot = r.chance(0.5) ? 0 : Math.PI / 2, n = r.int(1, 3);
+          for (let s = 0; s < n; s++) pGeos.push(coloredBox(2.5, 2.6, 6.2, x, s * 2.6, z, new THREE.Color(r.pick(cc)), rot));
+          col.addCentered(x, z, rot ? 6.2 : 2.5, rot ? 2.5 : 6.2, n * 2.6, 0, "building");
+        }
+        if (T.props === "foundry" && r.chance(0.6)) {
+          // gantry crane over the block
+          const x = cx, z = cz, h = 22;
+          for (const s of [-1, 1]) {
+            pGeos.push(coloredBox(1.2, h, 1.2, x + s * 14, 0, z - 10, new THREE.Color("#c89a2a")));
+            pGeos.push(coloredBox(1.2, h, 1.2, x + s * 14, 0, z + 10, new THREE.Color("#c89a2a")));
+            col.addCentered(x + s * 14, z - 10, 1.2, 1.2, h, 0, "pole");
+            col.addCentered(x + s * 14, z + 10, 1.2, 1.2, h, 0, "pole");
+          }
+          pGeos.push(coloredBox(30, 1.6, 2, x, h, z - 10, new THREE.Color("#c89a2a")));
+          pGeos.push(coloredBox(30, 1.6, 2, x, h, z + 10, new THREE.Color("#c89a2a")));
+          pGeos.push(coloredBox(3, 2, 22, x + r.range(-10, 10), h - 1, z, new THREE.Color("#3a3a3a")));
+        }
+        return r.chance(0.35); // some blocks are pure yard
+      }
+      case "burned": {
+        for (let k = 0; k < r.int(2, 4); k++) emitters.push({ x: rx(), y: 0.6, z: rz(), kind: "fire" });
+        return false;
+      }
+      case "cinder": {
+        // glowing fissures across the ground + fires
+        for (let k = 0; k < r.int(3, 6); k++) {
+          const x = rx(), z = rz(), len = r.range(4, 12);
+          glow(new THREE.BoxGeometry(len, 0.06, r.range(0.15, 0.4)).rotateY(r.range(0, Math.PI)).translate(x, 0.04, z), "#ff5a1a", 2.4);
+        }
+        for (let k = 0; k < r.int(1, 3); k++) emitters.push({ x: rx(), y: 0.4, z: rz(), kind: "fire" });
+        return false;
+      }
+      case "toxic": {
+        for (let k = 0; k < r.int(2, 4); k++) {
+          const x = cx + r.range(-BLOCK / 2, BLOCK / 2), z = cz + r.range(-BLOCK / 2, BLOCK / 2), rad = r.range(1.5, 4);
+          glow(new THREE.CircleGeometry(rad, 18).rotateX(-Math.PI / 2).translate(x, 0.05, z), "#6aff3a", 1.1);
+          emitters.push({ x, y: 0.2, z, kind: "steam" });
+        }
+        // junk piles
+        for (let k = 0; k < r.int(1, 3); k++) {
+          const x = rx(), z = rz();
+          for (let s = 0; s < 5; s++) pGeos.push(coloredBox(r.range(1, 3), r.range(0.5, 1.5), r.range(1, 3), x + r.range(-2, 2), r.range(0, 1), z + r.range(-2, 2), new THREE.Color(r.pick(["#6a4a2a", "#5a5a52", "#7a5232"])), r.range(0, 3)));
+          col.addCentered(x, z, 4, 4, 2, 0, "clutter");
+        }
+        return false;
+      }
+      case "regime": {
+        // surveillance pylons at the block corners
+        for (const [sx, sz] of [[-1, -1], [1, 1]]) {
+          const x = cx + sx * (BLOCK / 2 - 2), z = cz + sz * (BLOCK / 2 - 2), h = r.range(14, 22);
+          pGeos.push(coloredBox(1.4, h, 1.4, x, 0, z, new THREE.Color("#1c1e22")));
+          glow(new THREE.BoxGeometry(1.5, h * 0.7, 0.2).translate(x, h * 0.5, z + 0.7), "#ff1a2a", 2.6);
+          glow(new THREE.BoxGeometry(0.2, h * 0.7, 1.5).translate(x + 0.7, h * 0.5, z), "#ff1a2a", 2.6);
+          col.addCentered(x, z, 1.4, 1.4, h, 0, "pole");
+        }
+        return false;
+      }
+      case "market": {
+        if (!r.chance(0.45)) return false;
+        // a market block: rows of stalls with tarps and string lights
+        const tarps = ["#b8462a", "#2a7a8a", "#c8a02a", "#6a3a8a", "#3a8a4a"];
+        for (let sx = -2; sx <= 2; sx++) for (let sz = -1; sz <= 1; sz += 2) {
+          const x = cx + sx * 7.5, z = cz + sz * 6;
+          for (const [px, pz] of [[-1.6, -1.2], [1.6, -1.2], [-1.6, 1.2], [1.6, 1.2]]) pGeos.push(coloredBox(0.15, 2.4, 0.15, x + px, 0, z + pz, dark));
+          pGeos.push(coloredBox(4, 0.12, 3.2, x, 2.4, z, new THREE.Color(r.pick(tarps))));
+          pGeos.push(coloredBox(3, 0.9, 1, x, 0, z - 0.8, new THREE.Color("#6a5240")));
+          col.addCentered(x, z - 0.8, 3, 1, 0.9, 0, "clutter");
+          if (r.chance(0.3)) emitters.push({ x: x + 1, y: 1.2, z: z + 0.5, kind: "steam" });
+        }
+        for (let k = -2; k <= 2; k++) {
+          for (let b = 0; b < 12; b++) {
+            const t = b / 11, x = cx - 18 + t * 36, sag = Math.sin(t * Math.PI) * 1.2;
+            glow(new THREE.SphereGeometry(0.09, 5, 4).translate(x, 3.6 - sag, cz + k * 3), r.pick(["#ffd27a", "#ff9a5a", "#fff0c0"]), 2.6);
+          }
+        }
+        return true;
+      }
+    }
+    return false;
   };
 
   for (let i = 0; i < GRID; i++)
@@ -355,9 +516,11 @@ export function buildCity(seed = 7): City {
         continue;
       }
       // regular block: split into lots
+      T = themeAt(c.x, c.y);
+      if (decorate(c.x, c.y)) continue;
       const lots = r.chance(0.35) ? 1 : r.chance(0.5) ? 2 : 4;
       const inner = BLOCK - 6;
-      const tall = 14 + (1 - Math.min(distC, 1)) * 70;
+      const tall = (14 + (1 - Math.min(distC, 1)) * 70) * T.height;
       const subs: [number, number, number, number][] = [];
       if (lots === 1) subs.push([c.x, c.y, inner, inner]);
       else if (lots === 2) {
@@ -366,7 +529,7 @@ export function buildCity(seed = 7): City {
       } else for (const sx of [-1, 1]) for (const sz of [-1, 1]) subs.push([c.x + sx * inner / 4, c.y + sz * inner / 4, inner / 2 - 2, inner / 2 - 2]);
       for (const [x, z, w, d] of subs) {
         if (r.chance(0.08)) continue; // vacant lot
-        const ruined = r.chance(0.18);
+        const ruined = r.chance(T.ruin);
         const h = ruined ? r.range(5, 16) : r.range(tall * 0.45, tall * 1.25);
         addBuilding(x, z, w * r.range(0.82, 0.96), d * r.range(0.82, 0.96), h, ruined);
       }
@@ -441,6 +604,19 @@ export function buildCity(seed = 7): City {
   const blink = new THREE.Mesh(mergeGeometries(beaconGeos.map(g => g.index ? g.toNonIndexed() : g).map(g => { g.deleteAttribute("uv"); g.deleteAttribute("normal"); return g; })), beacons);
   const lamps = new THREE.Mesh(mergeGeometries(lampGeos), streetLights);
   group.add(buildings, props, signs, blink, lamps);
+  if (glowGeos.length) group.add(new THREE.Mesh(mergeGeometries(glowGeos), new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })));
+  // the Drowned Blocks: a sheet of dark, reflective floodwater
+  const water = new THREE.MeshPhongMaterial({ color: "#0c1c1f", specular: "#7a8c96", shininess: 70, transparent: true, opacity: 0.9 });
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+    const name = DISTRICTS[j][i];
+    if (!THEMES[name].water) continue;
+    const w = (HALF * 2) / 3, x0 = -HALF + i * w, z0 = -HALF + j * w;
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(w, w), water);
+    sheet.rotation.x = -Math.PI / 2;
+    sheet.position.set(x0 + w / 2, 0.12, z0 + w / 2);
+    sheet.receiveShadow = true;
+    group.add(sheet);
+  }
 
   // --- light
   const hemi = new THREE.HemisphereLight(0xc9a27a, 0x4a3f38, 1.1);
@@ -455,7 +631,7 @@ export function buildCity(seed = 7): City {
   sun.shadow.normalBias = 0.04;
   group.add(hemi, sun, sun.target);
 
-  return { group, collision: col, plazas, minimap: drawMinimap(col, plazas), neon, beacons, windows, sun, hemi, streetLights };
+  return { group, collision: col, plazas, minimap: drawMinimap(col, plazas), neon, beacons, windows, sun, hemi, streetLights, emitters, water };
 }
 
 function drawMinimap(col: Collision, plazas: Plaza[]) {

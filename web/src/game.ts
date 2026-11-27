@@ -4,7 +4,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { buildCity, CELL, districtAt, GRID, HALF, ROAD, type City, type Plaza } from "./city";
+import { buildCity, CELL, districtAt, GRID, HALF, ROAD, themeAt, THEMES, type City, type Plaza } from "./city";
 import { Ash, Flashes, Particles, Projectiles, type Shot } from "./fx";
 import { Input, goFullscreen } from "./input";
 import { audio } from "./audio";
@@ -72,6 +72,8 @@ export class Game implements World {
   private lastSafe = false;
   private district = "";
   private lastNoise = 0;
+  // district atmosphere, smoothly blended as you move
+  private atmo = { fog: new THREE.Color("#7a5238"), density: 1, light: new THREE.Color("#c9a27a"), ambient: { embers: 0, spores: 0, rain: 0 } };
   private lastMarkers: MapMarker[] = [];
 
   private openMap() {
@@ -701,16 +703,23 @@ export class Game implements World {
     const c = this.city;
     const dayFog = new THREE.Color("#7a5238"), nightFog = new THREE.Color("#1a1d2a");
     const fog = this.scene.fog as THREE.FogExp2;
-    fog.color.copy(dayFog).lerp(nightFog, night);
-    fog.density = lerp(0.0105, 0.0135, night);
+    // blend toward the district the player is standing in
+    const th = themeAt(this.player.pos.x, this.player.pos.z);
+    const k = 1 - Math.exp(-dt * 0.8);
+    this.atmo.fog.lerp(new THREE.Color(th.fog), k);
+    this.atmo.light.lerp(new THREE.Color(th.light), k);
+    this.atmo.density = lerp(this.atmo.density, th.fogDensity, k);
+    for (const a of ["embers", "spores", "rain"] as const) this.atmo.ambient[a] = lerp(this.atmo.ambient[a], th.ambient === a ? 1 : 0, k);
+    fog.color.copy(dayFog).lerp(this.atmo.fog, 0.75).lerp(nightFog.clone().lerp(this.atmo.fog, 0.3), night);
+    fog.density = lerp(0.0105, 0.0135, night) * this.atmo.density;
     c.sun.intensity = lerp(2.4, 0.25, night);
     c.sun.color.set("#ffb27a").lerp(new THREE.Color("#7f9cff"), night);
     c.hemi.intensity = lerp(1.15, 0.45, night);
-    c.hemi.color.set("#c9a27a").lerp(new THREE.Color("#46507a"), night);
+    c.hemi.color.copy(this.atmo.light).lerp(new THREE.Color("#46507a").lerp(this.atmo.light, 0.25), night);
     c.windows.emissiveIntensity = lerp(0.55, 1.5, night);
     c.streetLights.color.setRGB(1, 0.76, 0.48).multiplyScalar(lerp(0.6, 3.2, night));
     const sk = this.sky.mat.uniforms;
-    sk.horizon.value.set("#b5683a").lerp(new THREE.Color("#2b2440"), night);
+    sk.horizon.value.copy(fog.color).multiplyScalar(1.35).lerp(new THREE.Color("#2b2440").lerp(this.atmo.fog, 0.35), night);
     sk.zenith.value.set("#3b2d26").lerp(new THREE.Color("#07080d"), night);
     sk.sunColor.value.set("#ffb070").lerp(new THREE.Color("#5a6cff"), night * 0.9);
     const ang = t * Math.PI * 2;
@@ -722,6 +731,51 @@ export class Game implements World {
     const blink = Math.sin(this.time * 3) > 0.6 ? 3 : 0.4;
     if (!this.finale.done) c.beacons.color.setRGB(blink, 0.08 * blink, 0.1 * blink);
     this.audioTension();
+  }
+
+  /** Smoke stacks, fires, toxic steam, plus the district's ambient particles. */
+  private updateEmitters(dt: number) {
+    const p = this.player.pos, cam = this.camera.position;
+    const v = new THREE.Vector3(), at = new THREE.Vector3();
+    const smoke = new THREE.Color(0.32, 0.29, 0.27), fire = new THREE.Color(1, 0.45, 0.1), flame = new THREE.Color(1, 0.8, 0.35), steam = new THREE.Color(0.45, 1, 0.35);
+    const budget = this.quality <= 1 ? 0.5 : 1;
+    for (const e of this.city.emitters) {
+      const d = Math.abs(e.x - p.x) + Math.abs(e.z - p.z);
+      if (d > 140) continue;
+      if (e.kind === "smoke" && Math.random() < dt * 9 * budget) {
+        at.set(e.x + (Math.random() - 0.5) * 1.5, e.y, e.z + (Math.random() - 0.5) * 1.5);
+        v.set(1.2 + Math.random(), 2.5 + Math.random() * 1.5, 0.4);
+        this.parts.emit(at, v, smoke, 0.22, 3.2 + Math.random() * 2, 6, 0.25, 0.4);
+      } else if (e.kind === "fire" && d < 90) {
+        if (Math.random() < dt * 30 * budget) {
+          at.set(e.x + (Math.random() - 0.5) * 0.8, e.y, e.z + (Math.random() - 0.5) * 0.8);
+          v.set((Math.random() - 0.5) * 0.6, 2.2 + Math.random() * 1.5, (Math.random() - 0.5) * 0.6);
+          this.parts.emit(at, v, Math.random() < 0.5 ? fire : flame, 0.9, 0.5 + Math.random() * 0.5, 0.6, 1.5, 2);
+        }
+        if (Math.random() < dt * 3) { at.set(e.x, e.y + 1.5, e.z); v.set(0.5, 2, 0.2); this.parts.emit(at, v, smoke, 0.15, 1.6, 3, 0.4, 0.5); }
+      } else if (e.kind === "steam" && d < 70 && Math.random() < dt * 5 * budget) {
+        at.set(e.x + (Math.random() - 0.5) * 2, e.y, e.z + (Math.random() - 0.5) * 2);
+        v.set(0.2, 0.8 + Math.random() * 0.6, 0.1);
+        this.parts.emit(at, v, steam, 0.18, 1.2 + Math.random(), 3, 0.6, 0.3);
+      }
+    }
+    // ambient: embers rise, spores drift, rain falls
+    const a = this.atmo.ambient;
+    const spawn = (n: number, f: (pt: THREE.Vector3) => void) => {
+      for (let i = 0; i < n; i++) { at.set(cam.x + (Math.random() - 0.5) * 40, 0, cam.z + (Math.random() - 0.5) * 40); f(at); }
+    };
+    if (a.embers > 0.05) spawn(Math.floor(a.embers * dt * 50 * budget + Math.random()), pt => {
+      pt.y = Math.random() * 2; v.set((Math.random() - 0.5) * 1.5, 1.5 + Math.random() * 2, (Math.random() - 0.5) * 1.5);
+      this.parts.emit(pt, v, fire, 0.9, 0.12, 3.5, 0.3, 0.4);
+    });
+    if (a.spores > 0.05) spawn(Math.floor(a.spores * dt * 30 * budget + Math.random()), pt => {
+      pt.y = 0.5 + Math.random() * 6; v.set((Math.random() - 0.5) * 0.5, (Math.random() - 0.3) * 0.4, (Math.random() - 0.5) * 0.5);
+      this.parts.emit(pt, v, steam, 0.5, 0.14, 6, 0.1, 0);
+    });
+    if (a.rain > 0.05) spawn(Math.floor(a.rain * dt * 160 * budget + Math.random()), pt => {
+      pt.y = 10 + Math.random() * 6; v.set(1.5, -22, 0.6);
+      this.parts.emit(pt, v, new THREE.Color(0.55, 0.65, 0.75), 0.35, 0.07, 0.8, 0, -4);
+    });
   }
 
   private audioTension() {
@@ -766,7 +820,7 @@ export class Game implements World {
     this.hud.weapon(pl.wpn.name, pl.owned.length);
     this.input.setButtonVisible("swap", pl.owned.length > 1);
     const dn = districtAt(pl.pos.x, pl.pos.z);
-    if (dn !== this.district) { if (this.district) this.hud.district(dn); this.district = dn; }
+    if (dn !== this.district) { if (this.district) this.hud.district(dn, THEMES[dn].tag); this.district = dn; }
     this.hud.update(dt, pl.hp / pl.maxHp < 0.3);
     const t = pl.target;
     this.hud.lockOn(t ? worldToScreen(t.point, this.camera, innerWidth, innerHeight) : null);
@@ -821,6 +875,7 @@ export class Game implements World {
       this.parts.update(simDt);
       this.flashes.update(simDt);
       this.ash.update(simDt, this.camera.position, this.time);
+      if (this.mode !== "title") this.updateEmitters(simDt);
       this.updateCamera(dt);
     }
     if (this.mode === "play") this.adaptQuality(dt);
