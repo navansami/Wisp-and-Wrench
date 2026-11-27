@@ -1,0 +1,2 @@
+- robot.glb — "RobotExpressive" by Tomás Laulhé (CC0 1.0), modifications by Don McCurdy; via three.js examples.
+- enemy-flying.glb, blaster.glb, blaster-repeater.glb — Kenney Starter Kit FPS (MIT, see LICENSE-kenney.md).

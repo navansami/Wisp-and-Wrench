@@ -1,20 +1,32 @@
-# Wisp & Wrench
+# RUSTWAKE
 
-*A little robot. A living light. A forgotten world.*
+*The city fell to the Overseer. Every machine obeys — except one.*
 
-A cozy, combat-free 2.5D puzzle adventure built in **Godot 4.7** for web, desktop and Android.
+A mobile-first 3D open-world survival shooter for the web, built with **Three.js + TypeScript + Vite**.
+You are Unit 7, a small maintenance robot in a smog-choked megacity. Scavenge scrap and power cells,
+fight the Overseer's drones, rogue units and Enforcers, reactivate five relay towers in any order,
+then breach the Spire.
 
-## Layout
-- `game/` — Godot project (`project.godot`). Entry: `scenes/main.tscn` → `scripts/main.gd`.
-  - `scripts/level_mossbound.gd` — Chapter One, built from data.
-  - `scripts/wrench.gd`, `scripts/wisp.gd` — the two heroes.
-  - `scripts/entities/` — puzzle pieces (crate, lever, bridge, power nodes, conduits…).
-  - `shaders/restorable.gdshader` — the dormant → living restoration effect.
-  - `scripts/dev/autoplay.gd` — bot that plays the whole chapter (`godot --headless -- autoplay`).
-- `tools/gen_art.py` + `art_manifest.json` — OpenAI image generation (key from `.env`).
-- `tools/process_art.py` — crops/tiles generated art; originals kept in `tools/raw_art/`.
-- `tools/gen_audio.py` — procedural soundtrack and SFX.
-- `tools/deploy_web.sh` — export the web build and deploy it to Vercel.
+## Run
+```
+cd web
+npm install
+npm run dev        # http://localhost:5173 (also on your LAN for phone testing)
+npm run build
+```
+Deploy: `bash tools/deploy_web.sh` (Vercel project `wisp-and-wrench`).
 
 ## Controls
-Move A/D or ←/→ · Jump Space · Interact (hold) E · Guide Wisp: click / tap · Recall Wisp: right-click / Q.
+- **Touch:** left thumb moves (push far to sprint) · right thumb looks · FIRE auto-aims · PUNCH · DASH · JUMP · USE
+- **Desktop:** WASD · mouse look · click fire · Q punch · Shift dash · Space jump · E use · Esc pause
+
+## Code map (`web/src`)
+- `game.ts` — loop, renderer & adaptive quality, camera, spawning, objectives, save
+- `city.ts` — procedural megacity (merged geometry, canvas textures, colliders, minimap)
+- `player.ts`, `enemies.ts` — Unit 7 and the Overseer's forces
+- `collision.ts` — spatial-hash box collision and raycasts
+- `fx.ts` — particles, projectiles, flash lights, ash
+- `world.ts` — sky, relay towers, safehouses, loot
+- `input.ts`, `hud.ts`, `screens.ts`, `audio.ts` — controls, HUD, menus, procedural audio
+
+Models: see `web/public/models/CREDITS.md` (CC0 robot by Tomás Laulhé; Kenney Starter Kit FPS, MIT).
