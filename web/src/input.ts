@@ -11,6 +11,7 @@ export class Input {
   touch = isTouch();
   enabled = false;
   fullscreenDeclined = false;
+  onFullscreenError?: (msg: string) => void;
   sensitivity = 1;
 
   private keys = new Set<string>();
@@ -103,14 +104,27 @@ export class Input {
     this.stickKnob.className = "stick-knob hidden";
     this.root.append(this.stickBase, this.stickKnob);
 
+    // Chrome only grants fullscreen on an "activation" event; for touch that's pointerup/click, not pointerdown.
     const wantFull = () => {
-      if (this.enabled && !document.fullscreenElement && document.documentElement.requestFullscreen && !this.fullscreenDeclined) {
-        document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(() => {
-          (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.("landscape").catch(() => {});
-        }).catch(() => { this.fullscreenDeclined = true; });
-      }
+      if (this.enabled && !isFullscreen() && !this.fullscreenDeclined) goFullscreen().then(err => { if (err) this.fullscreenDeclined = true; });
     };
-    this.root.addEventListener("pointerdown", wantFull, { capture: true });
+    this.root.addEventListener("pointerup", wantFull, { capture: true });
+
+    // explicit fullscreen button, shown whenever we're not fullscreen
+    const fs = document.createElement("div");
+    fs.className = "tbtn fsbtn";
+    fs.textContent = "⛶";
+    fs.title = "Fullscreen";
+    fs.addEventListener("pointerdown", e => e.stopPropagation());
+    fs.addEventListener("click", e => {
+      e.stopPropagation();
+      goFullscreen().then(err => { if (err) this.onFullscreenError?.(err); });
+    });
+    const syncFs = () => fs.classList.toggle("hidden", isFullscreen() || !canFullscreen());
+    document.addEventListener("fullscreenchange", syncFs);
+    document.addEventListener("webkitfullscreenchange", syncFs);
+    syncFs();
+    this.root.appendChild(fs);
     left.addEventListener("pointerdown", e => {
       if (this.stickId !== null) return;
       this.stickId = e.pointerId;
@@ -210,4 +224,31 @@ export class Input {
     this.buttons.get(name)?.classList.toggle("cool", cooling);
   }
   showTouch(on: boolean) { this.root.classList.toggle("hidden", !on || !this.touch); }
+}
+
+// ------------------------------------------------------------- fullscreen helpers (with webkit fallbacks)
+
+type FsDoc = Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => void };
+
+export const isFullscreen = () => !!(document.fullscreenElement || (document as FsDoc).webkitFullscreenElement);
+export const canFullscreen = () => !!(document.documentElement.requestFullscreen || (document.documentElement as FsEl).webkitRequestFullscreen);
+
+/** Must be called from a click / pointerup handler. Resolves to an error message, or null on success. */
+export async function goFullscreen(): Promise<string | null> {
+  const el = document.documentElement as FsEl;
+  try {
+    if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    else return "This browser doesn't support fullscreen — add the game to your home screen instead.";
+    (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.("landscape").catch(() => {});
+    return null;
+  } catch (e) {
+    return `Fullscreen blocked: ${(e as Error).message || e}`;
+  }
+}
+
+export function exitFullscreen() {
+  if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  else (document as FsDoc).webkitExitFullscreen?.();
 }

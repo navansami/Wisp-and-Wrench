@@ -1,4 +1,5 @@
 import { audio } from "./audio";
+import { canFullscreen, exitFullscreen, goFullscreen, isFullscreen } from "./input";
 import { WEAPONS, type Upgrades, type WeaponId } from "./player";
 
 type Btn = [string, () => void, string?];
@@ -56,8 +57,8 @@ export class Screens {
           <select data-q style="font:inherit;background:#111;color:#eee;border:1px solid #444;padding:4px">
             ${["Low", "Medium", "High", "Ultra"].map((n, i) => `<option value="${i}" ${i === quality ? "selected" : ""}>${n}</option>`).join("")}
           </select></label>
-      </div>`, [["Resume", onResume], ...(document.documentElement.requestFullscreen ? [[document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen", () => {
-        if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+      </div>`, [["Resume", onResume], ...(canFullscreen() ? [[isFullscreen() ? "Exit Fullscreen" : "Fullscreen", () => {
+        if (isFullscreen()) exitFullscreen(); else goFullscreen().then(err => { if (err) alert(err); });
         onResume();
       }, "ghost"] as Btn] : []), ["Restart", onRestart, "ghost"]]);
     const m = this.el.querySelector("[data-m]") as HTMLInputElement, s = this.el.querySelector("[data-s]") as HTMLInputElement;

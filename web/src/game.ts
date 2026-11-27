@@ -6,7 +6,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { buildCity, CELL, districtAt, GRID, HALF, ROAD, type City, type Plaza } from "./city";
 import { Ash, Flashes, Particles, Projectiles, type Shot } from "./fx";
-import { Input } from "./input";
+import { Input, goFullscreen } from "./input";
 import { audio } from "./audio";
 import type { Models } from "./models";
 import { Player, WEAPONS, type Upgrades, type WeaponId } from "./player";
@@ -129,6 +129,7 @@ export class Game implements World {
       onDeath: () => this.onPlayerDeath(),
     });
     this.hud = new Hud(ui, this.city.minimap);
+    this.input.onFullscreenError = msg => this.hud.hint(msg, 6);
     this.hud.mapEl.addEventListener("click", () => this.closeMap());
     document.getElementById("minimap")!.addEventListener("click", () => this.openMap());
     this.screens = new Screens(ui);
@@ -272,8 +273,7 @@ export class Game implements World {
     this.input.enabled = true;
     this.input.showTouch(true);
     if (this.input.touch) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-      (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.("landscape").catch(() => {});
+      goFullscreen().then(err => { if (err) console.warn(err); });
     } else this.canvas.requestPointerLock?.();
     this.hud.toast(fresh ? "UNIT 7 ONLINE" : "REBOOTED", fresh ? "The Overseer owns these streets. Not you." : this.save.safehouse, 4);
     if (fresh) setTimeout(() => this.hud.hint(this.input.touch ? "Hold FIRE — it locks onto the nearest hostile" : "Click to fire · Q to punch · Shift to dash", 6), 4200);

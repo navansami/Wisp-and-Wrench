@@ -166,3 +166,10 @@ html, body {
 }
 .mapov canvas { width: min(92vw, 80dvh); height: min(92vw, 80dvh); border: 1px solid rgba(255,255,255,0.15); }
 .mapov .legend { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; font-weight: 600; font-size: 14px; }
+
+.tbtn.fsbtn {
+  width: calc(46px * var(--k)); height: calc(46px * var(--k)); font-size: calc(22px * var(--k));
+  right: calc(var(--map) + 26px + 56px * var(--k) + var(--safe-r)); top: calc(12px + var(--safe-t));
+  border-color: rgba(255, 200, 120, 0.7); animation: fspulse 2s ease-in-out infinite;
+}
+@keyframes fspulse { 50% { box-shadow: 0 0 14px rgba(255, 170, 90, 0.7); } }
