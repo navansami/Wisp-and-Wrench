@@ -51,6 +51,9 @@ export class Enemy {
   attackT = -1;
   hover = 3.5 + Math.random() * 2;
   armed = -1;
+  elite = false;
+  lastSrc: "shot" | "punch" | "blast" = "shot";
+  private baseEmissive: THREE.Color[] = [];
   private core?: THREE.MeshBasicMaterial;
   spawnFade = 0;
   removed = false;
@@ -127,8 +130,18 @@ export class Enemy {
     return out.copy(this.pos).setY(this.kind === "drone" ? this.pos.y + 0.2 : this.pos.y + this.stats.height * 0.55);
   }
 
-  hit(dmg: number, from: THREE.Vector3, w: World) {
+  /** Gold elites: tougher, bigger, richer. */
+  setElite(on: boolean) {
+    if (!this.baseEmissive.length) this.baseEmissive = this.visorMats.map(m => m.emissive ? m.emissive.clone() : new THREE.Color());
+    this.elite = on;
+    this.maxHp = STATS[this.kind].hp * (on ? 2.6 : 1);
+    this.hp = this.maxHp;
+    this.visorMats.forEach((m, i) => { if (m.emissive) m.emissive.copy(on ? new THREE.Color("#ffb020") : this.baseEmissive[i]); });
+  }
+
+  hit(dmg: number, from: THREE.Vector3, w: World, src: "shot" | "punch" | "blast" = "shot") {
     if (!this.alive) return;
+    this.lastSrc = src;
     this.hp -= dmg;
     this.alert = true;
     this.flash = 0.08;
@@ -143,7 +156,7 @@ export class Enemy {
     const c = this.center();
     if (this.kind === "seeker") {
       this.removed = true;
-      w.dropLoot(c, this.stats.scrap, Math.random() < 0.15);
+      w.dropLoot(c, this.stats.scrap * (this.elite ? 4 : 1), Math.random() < 0.15);
       w.onKill(this);
       w.explode(c, 4.5, 30, 60);   // chain reactions welcome
       return;
@@ -155,7 +168,7 @@ export class Enemy {
     audio.play("explode", 0, flatDist(this.pos, w.player.pos));
     w.cameraShake(big ? 0.6 : 0.2);
     if (this.anim) this.anim.play("Death", 0.1, true, 1.3);
-    w.dropLoot(c, this.stats.scrap, Math.random() < (big ? 1 : 0.3));
+    w.dropLoot(c, this.stats.scrap * (this.elite ? 4 : 1), Math.random() < (big || this.elite ? 1 : 0.3));
     w.onKill(this);
   }
 
@@ -166,7 +179,9 @@ export class Enemy {
     this.root.scale.setScalar(this.spawnFade);
     // hit flash on visor/emissive
     this.flash -= dt;
-    for (const m of this.visorMats) if (m.emissive) m.emissiveIntensity = this.flash > 0 ? 2.5 : this.kind === "drone" ? 0.25 : 0;
+    const idle = this.elite ? 0.55 + Math.sin(this.t * 6) * 0.2 : this.kind === "drone" ? 0.25 : 0;
+    for (const m of this.visorMats) if (m.emissive) m.emissiveIntensity = this.flash > 0 ? 2.5 : idle;
+    if (this.elite) this.root.scale.multiplyScalar(1.18);
 
     if (!this.alive) {
       this.dead += dt;
@@ -318,7 +333,8 @@ export class Enemy {
 
   /** Bring a pooled enemy back to life at a new spot (no re-cloning, no new GPU resources). */
   reset(at: THREE.Vector3, scene: THREE.Scene) {
-    this.hp = this.maxHp; this.alive = true; this.alert = false; this.removed = false;
+    this.setElite(false);
+    this.alive = true; this.alert = false; this.removed = false;
     this.vel.set(0, 0, 0); this.cd = 1 + Math.random(); this.dead = 0; this.flash = 0;
     this.wander.set(0, 0, 0); this.burst = 0; this.attackT = -1; this.armed = -1; this.spawnFade = 0;
     this.root.position.copy(at);

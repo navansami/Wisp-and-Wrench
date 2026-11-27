@@ -23,6 +23,8 @@ export class Hud {
   private hitT = 0;
   mapEl: HTMLDivElement;
   private mapCanvas: HTMLCanvasElement;
+  private xpEl!: HTMLElement; private lvEl!: HTMLElement; private threatEl!: HTMLElement;
+  private comboEl!: HTMLElement; private announceEl!: HTMLElement; private bountyEl!: HTMLElement; private scoreEl!: HTMLElement; private popsEl!: HTMLElement;
   private toastTimer = 0;
   private hintTimer = 0;
   private hurtLevel = 0;
@@ -36,6 +38,8 @@ export class Hud {
         <div class="bar hp"><b data-hp-lag></b><i data-hp></i></div>
         <div class="barlabel"><span>BATTERY</span><span data-bat-t></span></div>
         <div class="bar bat"><i data-bat></i></div>
+        <div class="barlabel"><span data-lv>LV 1</span><span data-threat class="threat">★</span></div>
+        <div class="bar xp"><i data-xp></i></div>
         <div class="scrap">⚙ <span data-scrap>0</span></div>
       </div>
       <div class="objective" data-obj></div>
@@ -47,7 +51,12 @@ export class Hud {
       <div class="uplink hidden" data-up><div data-up-l>UPLINK</div><div class="bar"><i data-up-b></i></div></div>
       <div class="toast" data-toast style="opacity:0"><div class="big"></div><div class="sub"></div></div>
       <div class="hint" data-hint style="opacity:0"></div>
-      <div class="vignette" data-vig></div>`;
+      <div class="vignette" data-vig></div>
+      <div class="combo" data-combo style="opacity:0"><b></b><span></span><i><em></em></i></div>
+      <div class="announce" data-announce></div>
+      <div class="bounty" data-bounty></div>
+      <div class="score" data-score>0</div>
+      <div class="pops" data-pops></div>`;
     ui.appendChild(this.el);
     const q = (s: string) => this.el.querySelector(s) as HTMLElement;
     this.hp = q("[data-hp]"); this.hpLag = q("[data-hp-lag]"); this.bat = q("[data-bat]");
@@ -58,6 +67,9 @@ export class Hud {
     this.uplink = q("[data-up]"); this.uplinkBar = q("[data-up-b]"); this.uplinkLabel = q("[data-up-l]");
     this.map = this.el.querySelector("#minimap") as HTMLCanvasElement;
     this.mctx = this.map.getContext("2d")!;
+    this.xpEl = q("[data-xp]"); this.lvEl = q("[data-lv]"); this.threatEl = q("[data-threat]");
+    this.comboEl = q("[data-combo]"); this.announceEl = q("[data-announce]"); this.bountyEl = q("[data-bounty]");
+    this.scoreEl = q("[data-score]"); this.popsEl = q("[data-pops]");
     this.cross = q("[data-cross]"); this.districtEl = q("[data-district]"); this.weaponEl = q("[data-weapon]");
     this.mapEl = document.createElement("div");
     this.mapEl.className = "mapov hidden";
@@ -93,6 +105,45 @@ export class Hud {
     this.hintEl.textContent = text;
     this.hintEl.style.opacity = "1";
     this.hintTimer = time;
+  }
+
+  progress(level: number, xpFrac: number, heat: number, score: number) {
+    this.xpEl.style.transform = `scaleX(${xpFrac})`;
+    const lv = `LV ${level}`;
+    if (this.lvEl.textContent !== lv) this.lvEl.textContent = lv;
+    const th = `THREAT ${"★".repeat(heat)}${"☆".repeat(5 - heat)}`;
+    if (this.threatEl.textContent !== th) { this.threatEl.textContent = th; this.threatEl.dataset.h = String(heat); }
+    const sc = score.toLocaleString();
+    if (this.scoreEl.textContent !== sc) this.scoreEl.textContent = sc;
+  }
+
+  combo(n: number, mult: number, frac: number) {
+    if (n < 2) { this.comboEl.style.opacity = "0"; return; }
+    this.comboEl.style.opacity = "1";
+    (this.comboEl.children[0] as HTMLElement).textContent = `${n}`;
+    (this.comboEl.children[1] as HTMLElement).textContent = `COMBO ×${mult.toFixed(1)}`;
+    ((this.comboEl.children[2] as HTMLElement).firstElementChild as HTMLElement).style.transform = `scaleX(${frac})`;
+  }
+
+  announce(text: string, color = "#ffd23c") {
+    const el = this.announceEl;
+    el.textContent = text;
+    el.style.color = color;
+    el.classList.remove("go");
+    void el.offsetWidth;
+    el.classList.add("go");
+  }
+
+  bounty(text: string) { if (this.bountyEl.innerHTML !== text) this.bountyEl.innerHTML = text; }
+
+  popup(x: number, y: number, text: string, color = "#ffd9a8", big = false) {
+    if (this.popsEl.childElementCount > 14) this.popsEl.firstElementChild?.remove();
+    const d = document.createElement("div");
+    d.className = `pop${big ? " big" : ""}`;
+    d.textContent = text;
+    d.style.left = `${x}px`; d.style.top = `${y}px`; d.style.color = color;
+    this.popsEl.appendChild(d);
+    setTimeout(() => d.remove(), 950);
   }
 
   hitMarker(kill: boolean) {

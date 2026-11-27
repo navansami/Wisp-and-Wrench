@@ -1,6 +1,7 @@
 import { audio } from "./audio";
 import { canFullscreen, exitFullscreen, goFullscreen, isFullscreen } from "./input";
 import { WEAPONS, type Upgrades, type WeaponId } from "./player";
+import type { Bounty, Perk } from "./progression";
 
 type Btn = [string, () => void, string?];
 
@@ -48,8 +49,8 @@ export class Screens {
     this.el.querySelector(".screen")!.insertAdjacentHTML("beforeend", `<p class="small">${help}</p><p class="rotate">↻ Rotate your phone to landscape for the best experience</p>`);
   }
 
-  pause(onResume: () => void, onRestart: () => void, vol: { music: number; sfx: number }, onVol: (m: number, s: number) => void, quality: number, onQuality: (q: number) => void) {
-    this.screen(`<h2 class="logo" style="font-size:48px">PAUSED</h2>
+  pause(onResume: () => void, onRestart: () => void, vol: { music: number; sfx: number }, onVol: (m: number, s: number) => void, quality: number, onQuality: (q: number) => void, extra = "") {
+    this.screen(`<h2 class="logo" style="font-size:48px">PAUSED</h2>${extra}
       <div class="panel" style="width:min(380px,90vw)">
         <label class="up"><span class="name">Music</span><input type="range" min="0" max="1" step="0.05" value="${vol.music}" data-m></label>
         <label class="up"><span class="name">Effects</span><input type="range" min="0" max="1" step="0.05" value="${vol.sfx}" data-s></label>
@@ -65,6 +66,41 @@ export class Screens {
     const upd = () => onVol(+m.value, +s.value);
     m.oninput = upd; s.oninput = upd;
     (this.el.querySelector("[data-q]") as HTMLSelectElement).onchange = e => onQuality(+(e.target as HTMLSelectElement).value);
+  }
+
+  perks(level: number, options: Perk[], stacks: (id: string) => number, onPick: (p: Perk) => void) {
+    this.screen(`<h2 class="logo" style="font-size:calc(40px * var(--k))">LEVEL ${level}</h2>
+      <p class="tag" style="font-size:calc(15px * var(--k))">Choose an upgrade</p>
+      <div class="perks">${options.map((p, i) => `<div class="card ${p.rarity}" data-i="${i}">
+        <div class="rar">${p.rarity}</div><div class="ic">${p.icon}</div><div class="nm">${p.name}</div><div class="ds">${p.desc}</div>
+        <div class="st">${"■".repeat(stacks(p.id))}${"□".repeat(p.max - stacks(p.id))}</div></div>`).join("")}</div>`);
+    let picked = false;
+    this.el.querySelectorAll(".card").forEach(c => c.addEventListener("click", e => {
+      e.stopPropagation();
+      if (picked) return;
+      picked = true;
+      audio.play("upgrade");
+      onPick(options[+(c as HTMLElement).dataset.i!]);
+    }));
+  }
+
+  runSummary(s: { score: number; level: number; kills: number; combo: number; record: boolean }, best: number, lost: number, onRespawn: () => void) {
+    this.screen(`<h1 class="logo" style="font-size:calc(44px * var(--k));background:linear-gradient(#ff8a7a,#a3150a);-webkit-background-clip:text;background-clip:text">SYSTEM FAILURE</h1>
+      ${s.record ? `<div class="record">★ NEW RECORD ★</div>` : ""}
+      <dl class="summary">
+        <dt>Score</dt><dd>${s.score.toLocaleString()}</dd>
+        <dt>Best</dt><dd>${Math.max(best, s.score).toLocaleString()}</dd>
+        <dt>Level</dt><dd>${s.level}</dd>
+        <dt>Kills</dt><dd>${s.kills}</dd>
+        <dt>Best combo</dt><dd>${s.combo}×</dd>
+        <dt></dt><dd></dd>
+      </dl>
+      <p class="small">Back to the last safehouse${lost ? ` · ${lost} scrap lost` : ""} · upgrades and weapons kept</p>`, [["Reboot", onRespawn]]);
+  }
+
+  bountyList(bounties: Bounty[]) {
+    return `<div class="panel" style="width:min(380px,90vw)"><h2 style="font-size:16px">BOUNTIES</h2><ul class="blist">${bounties.map(b =>
+      `<li>${b.text}<span>${Math.min(b.progress, b.goal)}/${b.goal} · ⚙${b.reward}</span></li>`).join("")}</ul></div>`;
   }
 
   dead(lost: number, onRespawn: () => void) {

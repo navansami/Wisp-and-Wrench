@@ -4,6 +4,7 @@ import type { Input } from "./input";
 import type { Collision } from "./collision";
 import { audio } from "./audio";
 import { clamp, damp, dampAngle } from "./util";
+import { baseMods, type Mods } from "./progression";
 
 export interface Upgrades { damage: number; rate: number; armor: number; battery: number }
 
@@ -55,14 +56,15 @@ export class Player {
   private muzzleFlash!: THREE.Mesh;
   private rigs = new Map<WeaponId, { rig: THREE.Group; muzzle: THREE.Object3D }>();
   weapon: WeaponId = "blaster";
+  mods: Mods = baseMods();
   owned: WeaponId[] = ["blaster"];
   private lowBatteryWarned = false;
 
-  get maxHp() { return 100 + this.up.armor * 25; }
+  get maxHp() { return 100 + this.up.armor * 25 + this.mods.hp; }
   get maxBattery() { return 100 + this.up.battery * 35; }
   get wpn() { return WEAPONS[this.weapon]; }
-  get damage() { return this.wpn.damage * (1 + this.up.damage * 0.3); }
-  get fireInterval() { return this.wpn.interval / (1 + this.up.rate * 0.22); }
+  get damage() { return this.wpn.damage * (1 + this.up.damage * 0.3) * this.mods.dmg; }
+  get fireInterval() { return this.wpn.interval / (1 + this.up.rate * 0.22) / this.mods.rate; }
 
   constructor(models: Models, scene: THREE.Scene, private col: Collision, private hooks: PlayerHooks) {
     const r = makeRobot(models, "player", 1.7);
@@ -156,7 +158,7 @@ export class Player {
     this.fireCd -= dt; this.meleeCd -= dt; this.dashCd -= dt; this.oneShot -= dt;
 
     // --- survival: the battery is your life support
-    const drain = this.safe ? -12 : 0.32 + (input.sprint && (input.moveX || input.moveY) ? 0.25 : 0);
+    const drain = this.safe ? -12 : (0.32 + (input.sprint && (input.moveX || input.moveY) ? 0.25 : 0)) * this.mods.drain;
     this.battery = clamp(this.battery - drain * dt, 0, this.maxBattery);
     if (this.safe) this.hp = Math.min(this.maxHp, this.hp + 10 * dt);
     if (this.battery <= 0) {
@@ -179,7 +181,7 @@ export class Player {
     if (!locked && input.take("dash") && this.dashCd <= 0) {
       this.dashDir.copy(mag > 0.05 ? wish : new THREE.Vector3(-Math.sin(this.facing), 0, -Math.cos(this.facing)).negate());
       if (mag <= 0.05) this.dashDir.set(Math.sin(this.facing), 0, Math.cos(this.facing));
-      this.dashT = 0.2; this.dashCd = 1.1; this.invuln = Math.max(this.invuln, 0.3);
+      this.dashT = 0.2; this.dashCd = 1.1 * this.mods.dashCd; this.invuln = Math.max(this.invuln, 0.3);
       audio.play("dash");
     }
     input.setCooldown("dash", this.dashCd > 0);
@@ -220,7 +222,8 @@ export class Player {
         for (let k = 0; k < w.pellets; k++) {
           const dir = aim.clone();
           dir.x += (Math.random() - 0.5) * w.spread * 2; dir.y += (Math.random() - 0.5) * w.spread; dir.z += (Math.random() - 0.5) * w.spread * 2;
-          this.hooks.shoot(from, dir.normalize(), this.damage, w.speed, w.life, k === 0);
+          const crit = Math.random() < this.mods.crit;
+          this.hooks.shoot(from, dir.normalize(), this.damage * (crit ? 2.5 : 1), w.speed, w.life, k === 0);
         }
         this.muzzleFlash.visible = true;
         this.muzzleFlash.scale.setScalar(0.7 + Math.random() * 0.6);
@@ -239,7 +242,7 @@ export class Player {
       this.meleeT -= dt;
       if (this.meleeT < 0) {
         const f = new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing));
-        const hits = this.hooks.melee(this.pos.clone().addScaledVector(f, 1.0).setY(this.pos.y + 1), f, 38 * (1 + this.up.damage * 0.3));
+        const hits = this.hooks.melee(this.pos.clone().addScaledVector(f, 1.0).setY(this.pos.y + 1), f, 38 * (1 + this.up.damage * 0.3) * this.mods.punch);
         if (hits) audio.play("punch");
       }
     }

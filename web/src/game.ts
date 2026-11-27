@@ -15,6 +15,7 @@ import { Hud, worldToScreen, type MapMarker } from "./hud";
 import { Screens, upgradeCost } from "./screens";
 import { makeCache, makeLoot, makeSafehouse, makeSky, makeTower, setTowerState, type Cache, type Loot, type LootKind, type Tower } from "./world";
 import { clamp, damp, flatDist, lerp } from "./util";
+import { Progression, type Bounty } from "./progression";
 
 const QUALITY = [
   { pr: 0.75, shadows: false, bloom: false, ash: 300, flashes: 0 },
@@ -27,7 +28,7 @@ const DAY_LENGTH = 420; // seconds per full day/night cycle
 
 interface Save { towers: string[]; scrap: number; up: Upgrades; safehouse: string; kills: number; time: number; won: boolean; weapons?: WeaponId[]; weapon?: WeaponId }
 
-type Mode = "title" | "play" | "pause" | "dead" | "bench" | "victory" | "map";
+type Mode = "title" | "play" | "pause" | "dead" | "bench" | "victory" | "map" | "perk";
 
 export class Game implements World {
   renderer: THREE.WebGLRenderer;
@@ -72,6 +73,8 @@ export class Game implements World {
   private lastSafe = false;
   private district = "";
   private lastNoise = 0;
+  prog = new Progression();
+  private slowT = 0;
   private pool = new Map<EnemyKind, Enemy[]>();
   private shadowsOn: boolean | null = null;
   private targetCache: { e: Enemy | null; t: number } = { e: null, t: -1 };
@@ -301,7 +304,7 @@ export class Game implements World {
     document.exitPointerLock?.();
     this.input.showTouch(false);
     this.screens.pause(() => this.resume(), () => { this.screens.hide(); this.start(true); }, audio.volume,
-      (m, s) => audio.setVolumes(m, s), this.quality, q => { this.quality = q; this.applyQuality(); });
+      (m, s) => audio.setVolumes(m, s), this.quality, q => { this.quality = q; this.applyQuality(); }, this.screens.bountyList(this.prog.meta.bounties));
   }
 
   private resume() {
@@ -318,7 +321,10 @@ export class Game implements World {
     setTimeout(() => {
       document.exitPointerLock?.();
       this.input.showTouch(false);
-      this.screens.dead(lost, () => {
+      const best = this.prog.meta.bestScore;
+      const summary = this.prog.endRun();
+      this.player.mods = this.prog.mods;
+      this.screens.runSummary(summary, best, lost, () => {
         this.screens.hide();
         for (const e of this.enemies) this.release(e);
         this.enemies = [];
@@ -410,7 +416,7 @@ export class Game implements World {
       const to = c.clone().sub(center);
       if (to.length() > 1.9 + e.stats.radius) continue;
       if (to.clone().setY(0).normalize().dot(facing) < -0.2 && to.length() > 0.8) continue;
-      e.hit(dmg, this.player.pos, this);
+      e.hit(dmg, this.player.pos, this, "punch");
       if (e.kind === "drone") e.vel.add(facing.clone().multiplyScalar(10));
       else e.vel.add(facing.clone().multiplyScalar(e.kind === "enforcer" ? 2 : 9));
       this.parts.burst(c, 14, new THREE.Color(1, 0.85, 0.5), 7, 0.25, 0.4);
@@ -440,6 +446,20 @@ export class Game implements World {
         if (sphereHit(c, e.kind === "enforcer" ? 1.3 : e.kind === "drone" ? 0.85 : e.kind === "seeker" ? 0.6 : 0.75)) {
           e.hit(s.damage, from, this);
           this.hud.hitMarker(!e.alive);
+          const chain = this.prog.mods.chain;
+          if (chain && Math.random() < 0.12 + chain * 0.08) {
+            let best: Enemy | null = null, bd = 9;
+            for (const o of this.enemies) { if (o === e || !o.alive) continue; const d = o.center().distanceTo(c); if (d < bd) { bd = d; best = o; } }
+            if (best) {
+              const oc = best.center();
+              for (let k = 0; k <= 10; k++) {
+                const pt = c.clone().lerp(oc, k / 10).add(new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5));
+                this.parts.emit(pt, new THREE.Vector3(), new THREE.Color(0.5, 0.9, 1), 1, 0.3, 0.25, 0, 0);
+              }
+              best.hit(s.damage * (0.5 + chain * 0.15), c, this);
+              audio.play("hit");
+            }
+          }
           this.parts.burst(c, 6, new THREE.Color(1, 0.8, 0.4), 6, 0.2, 0.3, 0.3);
           audio.play("hit", 0, flatDist(c, this.player.pos));
           return true;
@@ -480,7 +500,59 @@ export class Game implements World {
   onKill(e: Enemy) {
     this.kills++;
     if (this.kills === 1) this.hud.hint("Enemies drop scrap — spend it at a safehouse workbench", 5);
-    void e;
+    const { gained, call } = this.prog.kill(e.kind, e.elite);
+    const sp = worldToScreen(e.center(), this.camera, innerWidth, innerHeight);
+    if (sp) this.hud.popup(sp.x, sp.y, `+${gained}`, e.elite ? "#ffb020" : "#ffd9a8", e.elite || e.kind === "enforcer");
+    if (call) { this.hud.announce(call); audio.play("upgrade"); }
+    this.slowT = e.kind === "enforcer" || e.elite ? 0.16 : 0.05;
+    const m = this.prog.mods;
+    if (m.leech) this.player.hp = Math.min(this.player.maxHp, this.player.hp + m.leech);
+    if (m.volatile && e.lastSrc !== "blast") {
+      const at = e.center();
+      setTimeout(() => this.explode(at, 2.5 + m.volatile, 0, 28 * m.volatile), 60);
+    }
+    const done: Bounty[] = [
+      ...this.prog.bounty("kill", 1, e.kind),
+      ...(e.lastSrc === "punch" ? this.prog.bounty("punch") : []),
+      ...(e.lastSrc === "blast" ? this.prog.bounty("blast") : []),
+      ...(e.elite ? this.prog.bounty("elite") : []),
+      ...this.prog.bounty("combo", this.prog.combo, undefined, true),
+    ];
+    this.payBounties(done);
+  }
+
+  private payBounties(done: Bounty[]) {
+    for (const b of done) {
+      this.player.scrap += b.reward;
+      this.prog.addXp(40);
+      this.hud.toast("BOUNTY COMPLETE", `${b.text} · +⚙${b.reward}`, 3.5);
+      audio.play("uplink");
+    }
+    if (done.length) this.writeSave();
+  }
+
+  private openPerks() {
+    if (this.mode !== "play" || this.prog.pendingLevels <= 0) return;
+    this.mode = "perk";
+    document.exitPointerLock?.();
+    this.input.showTouch(false);
+    this.input.fire = false;
+    const flash = document.createElement("div");
+    flash.className = "levelflash";
+    this.hud.el.appendChild(flash);
+    setTimeout(() => flash.remove(), 900);
+    audio.play("uplink");
+    const lvl = this.prog.level - this.prog.pendingLevels + 1;
+    this.screens.perks(lvl, this.prog.rollPerks(), id => this.prog.perks.get(id) ?? 0, p => {
+      const hpBefore = this.player.maxHp;
+      this.prog.takePerk(p);
+      this.player.mods = this.prog.mods;
+      if (this.player.maxHp > hpBefore) this.player.hp = this.player.maxHp;
+      this.screens.hide();
+      this.mode = "play";
+      if (this.prog.pendingLevels > 0) setTimeout(() => this.openPerks(), 250);
+      else this.resume();
+    });
   }
 
   cameraShake(a: number) { this.shake = Math.min(1, this.shake + a); }
@@ -500,7 +572,7 @@ export class Game implements World {
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const ed = e.center().distanceTo(at);
-      if (ed < radius) e.hit(enemyDmg * (1 - (ed / radius) * 0.5), at, this);
+      if (ed < radius) e.hit(enemyDmg * (1 - (ed / radius) * 0.5), at, this, "blast");
     }
   }
 
@@ -578,7 +650,7 @@ export class Game implements World {
     const count = (k: EnemyKind) => this.enemies.filter(e => e.alive && e.kind === k).length;
     const early = this.save.time < 90 ? 0.7 : 1; // ramp up over the first minute and a half
     const want = {
-      rogue: Math.round((7 + online * 1.5 + (night ? 4 : 0)) * early),
+      rogue: Math.round((7 + online * 1.5 + (night ? 4 : 0)) * early * (1 + (this.prog.heat - 1) * 0.2)),
       drone: Math.round((3 + online + (night ? 2 : 0)) * early),
       seeker: Math.round((3 + online + (night ? 2 : 0)) * early),
       enforcer: this.save.time > 150 || night || online >= 2 ? 1 + (online >= 4 ? 1 : 0) : 0,
@@ -593,6 +665,7 @@ export class Game implements World {
       if (!lead) break;
       const hunting = Math.random() < 0.4;
       lead.alert = hunting;
+      if (Math.random() < 0.03 + (this.prog.heat - 1) * 0.05) lead.setElite(true);
       // rogues and seekers travel in packs
       if (k === "rogue" || k === "seeker") {
         const pack = Math.min(cap - total - 1, Math.floor(Math.random() * 3) + 1);
@@ -643,6 +716,8 @@ export class Game implements World {
         this.hud.uplinkProgress(true, t.progress, inside ? `UPLINKING ${t.plaza.name.toUpperCase()} — HOLD THE AREA` : "SIGNAL LOST — RETURN TO THE RELAY");
         if (t.progress >= 1) {
           setTowerState(t, "online");
+          this.prog.addXp(120);
+          this.payBounties(this.prog.bounty("relay"));
           audio.play("uplink");
           this.cameraShake(0.3);
           const left = this.towers.filter(x => x.state !== "online").length;
@@ -741,7 +816,7 @@ export class Game implements World {
       if (!l.alive) continue;
       l.t += dt;
       const d = l.mesh.position.distanceTo(pp);
-      if (d < 4.5 && this.player.alive && l.t > 0.4) {
+      if (d < 4.5 * this.prog.mods.magnet && this.player.alive && l.t > 0.4) {
         l.vel.lerp(pp.clone().sub(l.mesh.position).normalize().multiplyScalar(14), 1 - Math.exp(-8 * dt));
       } else {
         l.vel.y -= 18 * dt;
@@ -753,7 +828,14 @@ export class Game implements World {
       if (d < 0.8) {
         l.alive = false;
         this.scene.remove(l.mesh);
-        if (l.kind === "scrap") { this.player.scrap += l.amount; audio.play("pickup"); }
+        if (l.kind === "scrap") {
+          this.prog.scrapCarry += l.amount * this.prog.mods.scrap;
+          const n = Math.floor(this.prog.scrapCarry);
+          this.prog.scrapCarry -= n;
+          this.player.scrap += n;
+          audio.play("pickup");
+          this.payBounties(this.prog.bounty("scrap", n));
+        }
         if (l.kind === "battery") { this.player.battery = Math.min(this.player.maxBattery, this.player.battery + l.amount); audio.play("battery"); }
         if (l.kind === "repair") { this.player.hp = Math.min(this.player.maxHp, this.player.hp + l.amount); audio.play("repair"); }
       }
@@ -889,6 +971,19 @@ export class Game implements World {
   private updateHud(dt: number) {
     const pl = this.player;
     this.hud.setStats(pl.hp, pl.maxHp, pl.battery, pl.maxBattery, pl.scrap);
+    const pr = this.prog;
+    if (pr.update(dt, pl.safe)) {
+      this.hud.announce(`THREAT ${"★".repeat(pr.heat)}`, "#ff5a3c");
+      audio.play("alarm");
+      if (pr.heat === 2) this.hud.hint("Threat rises the longer you stay out — more enemies, bigger rewards. Safehouses reset it.", 6);
+      this.payBounties(pr.bounty("threat", pr.heat, undefined, true));
+    }
+    pr.bestCombo = Math.max(pr.bestCombo, pr.combo);
+    this.hud.progress(pr.level, pr.xp / pr.xpNeeded(), pr.heat, pr.score);
+    this.hud.combo(pr.combo, pr.comboMult, Math.max(pr.comboT, 0) / 3.5);
+    const b = [...pr.meta.bounties].sort((x, y) => y.progress / y.goal - x.progress / x.goal)[0];
+    if (b) this.hud.bounty(`<b>BOUNTY</b> ${b.text} · ${Math.min(b.progress, b.goal)}/${b.goal}`);
+    if (pr.pendingLevels > 0 && this.mode === "play" && this.player.alive) this.openPerks();
     this.hud.weapon(pl.wpn.name, pl.owned.length);
     this.input.setButtonVisible("swap", pl.owned.length > 1);
     const dn = districtAt(pl.pos.x, pl.pos.z);
@@ -927,7 +1022,9 @@ export class Game implements World {
     if (this.input.take("map")) { if (this.mode === "play") this.openMap(); else this.closeMap(); }
     const sim = this.mode === "play" || this.mode === "dead" || this.mode === "title";
     if (sim) {
-      const simDt = this.mode === "title" ? dt * 0.4 : dt;
+      // hit-stop: a few frames of slow motion on kills sells the impact
+      this.slowT = Math.max(0, this.slowT - dt);
+      const simDt = this.mode === "title" ? dt * 0.4 : this.slowT > 0 ? dt * 0.25 : dt;
       if (this.mode === "title") this.yaw += dt * 0.05;
       this.updateDayNight(simDt);
       if (this.mode !== "title") {
