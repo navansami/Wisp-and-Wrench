@@ -56,7 +56,10 @@ export class Screens {
           <select data-q style="font:inherit;background:#111;color:#eee;border:1px solid #444;padding:4px">
             ${["Low", "Medium", "High", "Ultra"].map((n, i) => `<option value="${i}" ${i === quality ? "selected" : ""}>${n}</option>`).join("")}
           </select></label>
-      </div>`, [["Resume", onResume], ["Restart", onRestart, "ghost"]]);
+      </div>`, [["Resume", onResume], ...(document.documentElement.requestFullscreen ? [[document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen", () => {
+        if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+        onResume();
+      }, "ghost"] as Btn] : []), ["Restart", onRestart, "ghost"]]);
     const m = this.el.querySelector("[data-m]") as HTMLInputElement, s = this.el.querySelector("[data-s]") as HTMLInputElement;
     const upd = () => onVol(+m.value, +s.value);
     m.oninput = upd; s.oninput = upd;

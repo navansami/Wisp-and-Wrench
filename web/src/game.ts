@@ -168,6 +168,9 @@ export class Game implements World {
 
   private resize() {
     const w = innerWidth, h = innerHeight;
+    // UI scale: phones in landscape (with browser chrome) can be < 340px tall
+    const k = clamp(Math.min(h / 430, w / 820), 0.58, 1.15);
+    document.documentElement.style.setProperty("--k", k.toFixed(3));
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());

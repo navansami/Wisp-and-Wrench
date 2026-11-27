@@ -10,6 +10,7 @@ export class Input {
   private queued = new Set<string>();
   touch = isTouch();
   enabled = false;
+  fullscreenDeclined = false;
   sensitivity = 1;
 
   private keys = new Set<string>();
@@ -102,6 +103,14 @@ export class Input {
     this.stickKnob.className = "stick-knob hidden";
     this.root.append(this.stickBase, this.stickKnob);
 
+    const wantFull = () => {
+      if (this.enabled && !document.fullscreenElement && document.documentElement.requestFullscreen && !this.fullscreenDeclined) {
+        document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(() => {
+          (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.("landscape").catch(() => {});
+        }).catch(() => { this.fullscreenDeclined = true; });
+      }
+    };
+    this.root.addEventListener("pointerdown", wantFull, { capture: true });
     left.addEventListener("pointerdown", e => {
       if (this.stickId !== null) return;
       this.stickId = e.pointerId;
@@ -111,7 +120,7 @@ export class Input {
     });
     left.addEventListener("pointermove", e => {
       if (e.pointerId !== this.stickId) return;
-      const R = 60;
+      const R = 60 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--k")) || 1);
       let dx = e.clientX - this.stickOrigin.x, dy = e.clientY - this.stickOrigin.y;
       const len = Math.hypot(dx, dy);
       if (len > R) { // drag the base along for comfort
@@ -156,8 +165,9 @@ export class Input {
       b.className = `tbtn ${cls}`;
       b.textContent = label;
       Object.assign(b.style, {
-        width: `${size}px`, height: `${size}px`,
-        right: `calc(${right}px + var(--safe-r))`, bottom: `calc(${bottom}px + var(--safe-b))`,
+        width: `calc(${size}px * var(--k))`, height: `calc(${size}px * var(--k))`,
+        right: `calc(${right}px * var(--k) + var(--safe-r))`, bottom: `calc(${bottom}px * var(--k) + var(--safe-b))`,
+        fontSize: `calc(${size > 80 ? 15 : 12}px * var(--k))`,
       });
       b.addEventListener("pointerdown", e => {
         e.stopPropagation();
@@ -182,7 +192,8 @@ export class Input {
     const inter = btn("interact", "USE", 210, 60, 58);
     inter.classList.add("hidden");
     const pause = btn("pause", "II", 0, 0, 46);
-    Object.assign(pause.style, { right: "auto", bottom: "auto", left: "calc(50% - 23px)", top: "calc(56px + var(--safe-t))" });
+    // top-right, just left of the minimap
+    Object.assign(pause.style, { bottom: "auto", right: "calc(var(--map) + 26px + var(--safe-r))", top: "calc(12px + var(--safe-t))" });
   }
 
   private placeStick(bx: number, by: number, kx: number, ky: number) {
