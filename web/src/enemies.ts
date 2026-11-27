@@ -9,8 +9,8 @@ import { damp, dampAngle, flatDist } from "./util";
 export type EnemyKind = "rogue" | "drone" | "enforcer" | "seeker";
 
 const STATS: Record<EnemyKind, { hp: number; speed: number; radius: number; height: number; scrap: number; sight: number }> = {
-  rogue: { hp: 55, speed: 5.6, radius: 0.45, height: 1.75, scrap: 3, sight: 30 },
-  drone: { hp: 30, speed: 7, radius: 0.7, height: 0.8, scrap: 2, sight: 38 },
+  rogue: { hp: 55, speed: 5.6, radius: 0.45, height: 1.75, scrap: 3, sight: 38 },
+  drone: { hp: 30, speed: 7, radius: 0.7, height: 0.8, scrap: 2, sight: 44 },
   enforcer: { hp: 340, speed: 2.7, radius: 1.0, height: 3.1, scrap: 14, sight: 40 },
   seeker: { hp: 16, speed: 9.5, radius: 0.4, height: 0.7, scrap: 1, sight: 34 },
 };

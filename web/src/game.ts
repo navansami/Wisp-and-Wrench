@@ -71,6 +71,7 @@ export class Game implements World {
   private camForward = new THREE.Vector3();
   private lastSafe = false;
   private district = "";
+  private lastNoise = 0;
   private lastMarkers: MapMarker[] = [];
 
   private openMap() {
@@ -370,6 +371,11 @@ export class Game implements World {
     this.flashes.flash(from, 0xffb050, 1.2, 5);
     this.parts.burst(from, 2, new THREE.Color(1, 0.75, 0.35), 3, 0.06, 0.1, 0.2, 0);
     audio.play("shot");
+    // gunfire is loud: anything within earshot comes looking
+    if (this.time - this.lastNoise > 0.5) {
+      this.lastNoise = this.time;
+      for (const e of this.enemies) if (e.alive && !e.alert && flatDist(e.pos, this.player.pos) < 45) e.alert = true;
+    }
   }
 
   private melee(center: THREE.Vector3, facing: THREE.Vector3, dmg: number) {
@@ -501,19 +507,43 @@ export class Game implements World {
   private updateSpawns(dt: number) {
     this.spawnT -= dt;
     if (this.spawnT > 0) return;
-    this.spawnT = 1.2;
-    // despawn far, idle enemies
-    for (const e of this.enemies) if (e.alive && !e.alert && flatDist(e.pos, this.player.pos) > 120) { e.alive = false; e.removed = true; }
+    this.spawnT = 0.7;
+    // despawn enemies that fell far behind; nudge idle ones toward the player so the streets feel hunted
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = flatDist(e.pos, this.player.pos);
+      if (d > (e.alert ? 150 : 110)) { e.alive = false; e.removed = true; continue; }
+      if (!e.alert && d < 75 && Math.random() < 0.18) e.wander.copy(this.player.pos).sub(e.pos).setY(0).normalize();
+    }
     if (this.player.safe || this.finale.active) return;
-    if (this.save.time < 40) return; // a quiet first minute to learn the controls
+    if (this.save.time < 15) return; // a short breather to learn the controls
     const online = this.towers.filter(t => t.state === "online").length;
     const night = this.isNight();
     const count = (k: EnemyKind) => this.enemies.filter(e => e.alive && e.kind === k).length;
-    const want = { rogue: 4 + online + (night ? 3 : 0), drone: 2 + Math.floor(online / 2) + (night ? 2 : 0), enforcer: night || online >= 3 ? 1 : 0, seeker: 1 + (online >= 1 ? 2 : 0) + (night ? 1 : 0) };
+    const early = this.save.time < 90 ? 0.7 : 1; // ramp up over the first minute and a half
+    const want = {
+      rogue: Math.round((7 + online * 1.5 + (night ? 4 : 0)) * early),
+      drone: Math.round((3 + online + (night ? 2 : 0)) * early),
+      seeker: Math.round((3 + online + (night ? 2 : 0)) * early),
+      enforcer: this.save.time > 150 || night || online >= 2 ? 1 + (online >= 4 ? 1 : 0) : 0,
+    };
     const total = this.enemies.filter(e => e.alive).length;
-    if (total >= (this.input.touch ? 11 : 14)) return;
+    const cap = this.input.touch ? 16 : 22;
+    if (total >= cap) return;
     const order = (["rogue", "drone", "seeker", "enforcer"] as EnemyKind[]).sort(() => Math.random() - 0.5);
-    for (const k of order) if (count(k) < want[k]) { this.spawnAround(k); break; }
+    for (const k of order) {
+      if (count(k) >= want[k]) continue;
+      const lead = this.spawnAround(k, 30, 55);
+      if (!lead) break;
+      const hunting = Math.random() < 0.4;
+      lead.alert = hunting;
+      // rogues and seekers travel in packs
+      if (k === "rogue" || k === "seeker") {
+        const pack = Math.min(cap - total - 1, Math.floor(Math.random() * 3) + 1);
+        for (let i = 0; i < pack; i++) { const m = this.spawnAround(k, 1.5, 5, lead.pos); if (m) m.alert = hunting; }
+      }
+      break;
+    }
   }
 
   // ================================================================ objectives
