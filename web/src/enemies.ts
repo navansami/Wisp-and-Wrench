@@ -316,6 +316,24 @@ export class Enemy {
     out.copy(this.wander).multiplyScalar(speed);
   }
 
+  /** Bring a pooled enemy back to life at a new spot (no re-cloning, no new GPU resources). */
+  reset(at: THREE.Vector3, scene: THREE.Scene) {
+    this.hp = this.maxHp; this.alive = true; this.alert = false; this.removed = false;
+    this.vel.set(0, 0, 0); this.cd = 1 + Math.random(); this.dead = 0; this.flash = 0;
+    this.wander.set(0, 0, 0); this.burst = 0; this.attackT = -1; this.armed = -1; this.spawnFade = 0;
+    this.root.position.copy(at);
+    this.root.rotation.set(0, 0, 0);
+    if (this.kind === "drone") { this.root.position.y = this.hover; this.body.rotation.set(0, 0, 0); }
+    if (this.kind === "seeker") this.body.rotation.x = 0;
+    if (this.anim) {
+      this.anim.actions.forEach(a => a.stop());
+      this.anim.current = "";
+      this.anim.play("Idle", 0);
+    }
+    this.root.scale.setScalar(0.01);
+    scene.add(this.root);
+  }
+
   dispose(scene: THREE.Scene) {
     scene.remove(this.root);
   }

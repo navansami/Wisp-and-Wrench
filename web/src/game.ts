@@ -72,6 +72,10 @@ export class Game implements World {
   private lastSafe = false;
   private district = "";
   private lastNoise = 0;
+  private pool = new Map<EnemyKind, Enemy[]>();
+  private shadowsOn: boolean | null = null;
+  private targetCache: { e: Enemy | null; t: number } = { e: null, t: -1 };
+  private stuck = { t: 0, last: new THREE.Vector3() };
   // district atmosphere, smoothly blended as you move
   private atmo = { fog: new THREE.Color("#7a5238"), density: 1, light: new THREE.Color("#c9a27a"), ambient: { embers: 0, spores: 0, rain: 0 } };
   private lastMarkers: MapMarker[] = [];
@@ -143,6 +147,7 @@ export class Game implements World {
 
     this.setupComposer();
     this.applyQuality();
+    this.prewarm();
     addEventListener("resize", () => this.resize());
     this.resize();
     document.addEventListener("visibilitychange", () => { if (document.hidden && this.mode === "play") this.pause(); });
@@ -162,9 +167,17 @@ export class Game implements World {
   private applyQuality() {
     const q = QUALITY[this.quality];
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.pr));
-    this.renderer.shadowMap.enabled = q.shadows;
-    this.city.sun.castShadow = q.shadows;
-    this.scene.traverse(o => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
+    if (this.shadowsOn !== q.shadows) {
+      // toggling shadows changes shader variants; only then do we pay for a recompile
+      const first = this.shadowsOn === null;
+      this.shadowsOn = q.shadows;
+      this.renderer.shadowMap.enabled = q.shadows;
+      this.city.sun.castShadow = q.shadows;
+      if (!first) this.scene.traverse(o => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(m)) m.forEach(x => (x.needsUpdate = true)); else if (m) m.needsUpdate = true;
+      });
+    }
     this.bloom.enabled = q.bloom;
     try { localStorage.setItem("rustwake-quality", String(this.quality)); } catch { /* ignore */ }
     this.resize();
@@ -245,7 +258,7 @@ export class Game implements World {
     this.player.owned = this.save.weapons?.length ? [...this.save.weapons] : ["blaster"];
     this.player.setWeapon(this.save.weapon && this.player.owned.includes(this.save.weapon) ? this.save.weapon : "blaster");
     this.finale = { t: 0, active: false, done: this.save.won };
-    for (const e of this.enemies) e.dispose(this.scene);
+    for (const e of this.enemies) this.release(e);
     this.enemies = [];
     for (const l of this.loot) this.scene.remove(l.mesh);
     this.loot = [];
@@ -307,7 +320,7 @@ export class Game implements World {
       this.input.showTouch(false);
       this.screens.dead(lost, () => {
         this.screens.hide();
-        for (const e of this.enemies) e.dispose(this.scene);
+        for (const e of this.enemies) this.release(e);
         this.enemies = [];
         this.finale.active = false;
         for (const t of this.towers) if (t.state === "uplinking") { setTowerState(t, "dormant"); t.progress = 0; }
@@ -348,6 +361,15 @@ export class Game implements World {
   // ================================================================ combat
 
   findTarget(origin: THREE.Vector3, dir: THREE.Vector3) {
+    const c = this.targetCache;
+    if (this.time - c.t < 0.12) return c.e && c.e.alive ? { point: c.e.center(), id: c.e } : null;
+    const r = this.searchTarget(origin, dir);
+    c.e = r ? (r.id as Enemy) : null;
+    c.t = this.time;
+    return r;
+  }
+
+  private searchTarget(origin: THREE.Vector3, dir: THREE.Vector3) {
     const touch = this.input.touch;
     const maxAng = touch ? 0.85 : 0.42, range = 42;
     const f = new THREE.Vector3(dir.x, 0, dir.z).normalize();
@@ -499,11 +521,43 @@ export class Game implements World {
       this.col.resolve(t, 1.0, 3, 0.3);
       if (t.distanceTo(p) > 0.05) continue;
       if (this.safehouses.some(s => Math.hypot(s.plaza.x - x, s.plaza.z - z) < 40)) continue;
-      const e = new Enemy(kind, this.models, this.scene, p);
+      const e = this.acquire(kind, p);
       this.enemies.push(e);
       return e;
     }
     return null;
+  }
+
+  private acquire(kind: EnemyKind, at: THREE.Vector3) {
+    const list = this.pool.get(kind);
+    const e = list?.pop();
+    if (e) { e.reset(at, this.scene); return e; }
+    return new Enemy(kind, this.models, this.scene, at);
+  }
+
+  private release(e: Enemy) {
+    e.dispose(this.scene);
+    e.alive = false;
+    let list = this.pool.get(e.kind);
+    if (!list) this.pool.set(e.kind, (list = []));
+    if (!list.includes(e)) list.push(e);
+  }
+
+  /** Build a stock of enemies up front and compile every shader once, so spawning never hitches. */
+  private prewarm() {
+    const stock: [EnemyKind, number][] = [["rogue", 10], ["drone", 6], ["seeker", 8], ["enforcer", 2]];
+    const made: Enemy[] = [];
+    for (const [k, n] of stock) for (let i = 0; i < n; i++) {
+      const e = new Enemy(k, this.models, this.scene, new THREE.Vector3(i * 3, 0, -HALF - 60));
+      e.root.scale.setScalar(1);
+      made.push(e);
+    }
+    // a few loot / shot meshes too so their programs are ready
+    this.dropLoot(new THREE.Vector3(0, -50, 0), 1, true, true);
+    this.renderer.compile(this.scene, this.camera);
+    for (const e of made) this.release(e);
+    for (const l of this.loot) this.scene.remove(l.mesh);
+    this.loot = [];
   }
 
   private updateSpawns(dt: number) {
@@ -654,6 +708,24 @@ export class Game implements World {
       if (this.player.battery < 25) obj = `<em style="color:#f4c542">Battery low</em> — find cells or a safehouse`;
     }
     this.hud.objective(obj);
+  }
+
+  private unstick(dt: number) {
+    const pl = this.player, s = this.stuck;
+    const pushing = Math.hypot(this.input.moveX, this.input.moveY) > 0.5 && this.mode === "play" && pl.alive;
+    const moved = s.last.distanceTo(pl.pos);
+    s.last.copy(pl.pos);
+    if (!pushing || moved > dt * 0.8) { s.t = 0; return; }
+    s.t += dt;
+    if (s.t < 1.4) return;
+    s.t = 0;
+    for (let rad = 1; rad <= 8; rad += 1) for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      const p = new THREE.Vector3(pl.pos.x + Math.cos(a) * rad, 0, pl.pos.z + Math.sin(a) * rad);
+      const t = p.clone();
+      this.col.resolve(t, 0.5, 1.6, 0.3);
+      if (t.distanceTo(p) < 0.01) { pl.pos.copy(p); return; }
+    }
   }
 
   private nearBench() {
@@ -860,8 +932,9 @@ export class Game implements World {
       this.updateDayNight(simDt);
       if (this.mode !== "title") {
         this.player.update(simDt, this.input, this.yaw, this.camForward, this.mode !== "play");
+        this.unstick(simDt);
         for (const e of this.enemies) e.update(simDt, this, this.enemies);
-        for (const e of this.enemies) if (e.removed) e.dispose(this.scene);
+        for (const e of this.enemies) if (e.removed) this.release(e);
         this.enemies = this.enemies.filter(e => !e.removed);
         this.shots.update(simDt, this.shotHit);
         this.updateLoot(simDt);

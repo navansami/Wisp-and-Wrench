@@ -6,6 +6,8 @@ export interface Box {
   maxX: number; maxY: number; maxZ: number;
   /** solid boxes block bullets & sight; low clutter can be stepped on */
   tag?: string;
+  /** last query id that visited this box (dedupe without allocating) */
+  q?: number;
 }
 
 const CELL = 12;
@@ -14,7 +16,6 @@ const CELL = 12;
 export class Collision {
   boxes: Box[] = [];
   private grid = new Map<number, Box[]>();
-  private stamp = new Map<Box, number>();
   private query = 0;
 
   add(b: Box) {
@@ -43,8 +44,8 @@ export class Collision {
         const list = this.grid.get(gx * 73856093 ^ gz * 19349663);
         if (!list) continue;
         for (const b of list) {
-          if (this.stamp.get(b) === this.query) continue;
-          this.stamp.set(b, this.query);
+          if (b.q === this.query) continue;
+          b.q = this.query;
           if (b.maxX >= minX && b.minX <= maxX && b.maxZ >= minZ && b.minZ <= maxZ) out.push(b);
         }
       }
