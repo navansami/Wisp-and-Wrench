@@ -5,6 +5,7 @@ import type { Collision } from "./collision";
 import { audio } from "./audio";
 import { clamp, damp, dampAngle } from "./util";
 import { baseMods, type Mods } from "./progression";
+import type { DeathCause } from "./analytics";
 
 export interface Upgrades { damage: number; rate: number; armor: number; battery: number }
 
@@ -25,6 +26,8 @@ export interface PlayerHooks {
   melee(center: THREE.Vector3, facing: THREE.Vector3, damage: number): number;
   onDamaged(amount: number): void;
   onDeath(): void;
+  /** Fired the first time battery hits 0 in this life. */
+  onBatteryEmpty(): void;
 }
 
 export class Player {
@@ -59,6 +62,9 @@ export class Player {
   mods: Mods = baseMods();
   owned: WeaponId[] = ["blaster"];
   private lowBatteryWarned = false;
+  private batteryEmptySent = false;
+  /** Killing blow for the anonymous death event. Not persisted. */
+  lastCause: DeathCause | null = null;
 
   get maxHp() { return 100 + this.up.armor * 25 + this.mods.hp; }
   get maxBattery() { return 100 + this.up.battery * 35; }
@@ -126,6 +132,8 @@ export class Player {
     this.pos.copy(at);
     this.vel.set(0, 0, 0);
     this.alive = true;
+    this.lastCause = null;
+    this.batteryEmptySent = false;
     if (full) { this.hp = this.maxHp; this.battery = this.maxBattery; }
     this.anim.current = "";
     this.anim.actions.forEach(a => a.stop());
@@ -133,12 +141,13 @@ export class Player {
     this.invuln = 1.5;
   }
 
-  hurt(amount: number) {
+  hurt(amount: number, cause?: DeathCause) {
     if (!this.alive || this.invuln > 0) return;
     const dmg = amount * (1 - Math.min(this.up.armor * 0.08, 0.32));
     this.hp -= dmg;
     this.hooks.onDamaged(dmg);
     audio.play("hurt");
+    if (cause && dmg > 0) this.lastCause = cause;
     if (this.hp <= 0) this.die();
   }
 
@@ -162,8 +171,12 @@ export class Player {
     this.battery = clamp(this.battery - drain * dt, 0, this.maxBattery);
     if (this.safe) this.hp = Math.min(this.maxHp, this.hp + 10 * dt);
     if (this.battery <= 0) {
+      if (!this.batteryEmptySent) {
+        this.batteryEmptySent = true;
+        this.hooks.onBatteryEmpty();
+      }
       this.hp -= 2.2 * dt;
-      if (this.hp <= 0) this.die();
+      if (this.hp <= 0) { this.lastCause = "battery"; this.die(); }
     }
     if (this.battery < 20 && !this.lowBatteryWarned) { this.lowBatteryWarned = true; audio.play("alarm"); }
     if (this.battery > 30) this.lowBatteryWarned = false;

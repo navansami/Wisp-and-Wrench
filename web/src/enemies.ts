@@ -5,6 +5,8 @@ import type { Particles, Projectiles, Flashes } from "./fx";
 import type { Player } from "./player";
 import { audio } from "./audio";
 import { damp, dampAngle, flatDist } from "./util";
+import { W10_PACK_M } from "./tuning";
+import type { DeathCause } from "./analytics";
 
 export type EnemyKind = "rogue" | "drone" | "enforcer" | "seeker";
 
@@ -24,7 +26,7 @@ export interface World {
   dropLoot(at: THREE.Vector3, scrap: number, battery: boolean): void;
   onKill(e: Enemy): void;
   cameraShake(a: number): void;
-  explode(at: THREE.Vector3, radius: number, playerDmg: number, enemyDmg: number): void;
+  explode(at: THREE.Vector3, radius: number, playerDmg: number, enemyDmg: number, cause?: DeathCause): void;
 }
 
 const seekerShell = new THREE.MeshStandardMaterial({ color: "#26282c", roughness: 0.35, metalness: 0.8, emissive: new THREE.Color("#ff2030"), emissiveIntensity: 0 });
@@ -158,7 +160,7 @@ export class Enemy {
       this.removed = true;
       w.dropLoot(c, this.stats.scrap * (this.elite ? 4 : 1), Math.random() < 0.15);
       w.onKill(this);
-      w.explode(c, 4.5, 30, 60);   // chain reactions welcome
+      w.explode(c, 4.5, 30, 60, "seeker");   // chain reactions welcome
       return;
     }
     const big = this.kind === "enforcer";
@@ -243,7 +245,7 @@ export class Enemy {
           this.cd = 1.5 + Math.random() * 0.8;
           const lead = p.vel.clone().multiplyScalar(dist / 24 * 0.5);
           const dir = pc.clone().add(lead).sub(eye).normalize();
-          w.shots.fire(eye.clone().addScaledVector(dir, 0.6), dir, 24, 7, false, 2.5);
+          w.shots.fire(eye.clone().addScaledVector(dir, 0.6), dir, 24, 7, false, 2.5).cause = "drone";
           audio.play("enemyShot", 0, dist);
         }
       } else {
@@ -283,14 +285,20 @@ export class Enemy {
         const muzzle = this.pos.clone().setY(this.pos.y + 2.1).addScaledVector(new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing)), 1.2);
         const dir = pc.clone().sub(muzzle).normalize();
         dir.x += (Math.random() - 0.5) * 0.08; dir.z += (Math.random() - 0.5) * 0.08;
-        w.shots.fire(muzzle, dir, 26, 11, false, 2);
+        w.shots.fire(muzzle, dir, 26, 11, false, 2).cause = "enforcer";
         w.flashes.flash(muzzle, 0xff4020, 1.5, 6);
         audio.play("enemyShot", 0, dist);
       }
       if (this.attackT >= 0) {
         this.attackT -= dt;
         if (this.attackT < 0 && dist < reach + 0.8 && p.alive) {
-          p.hurt(enforcer ? 26 : 11);
+          let cause: DeathCause = enforcer ? "enforcer" : "rogue";
+          if (!enforcer) {
+            for (const o of others) {
+              if (o !== this && o.alive && o.kind === "rogue" && flatDist(o.pos, p.pos) < W10_PACK_M) { cause = "pack"; break; }
+            }
+          }
+          p.hurt(enforcer ? 26 : 11, cause);
           p.vel.add(toP.clone().setY(0).normalize().multiplyScalar(enforcer ? 12 : 5));
           if (enforcer) {
             w.parts.burst(this.pos.clone().setY(0.2), 30, new THREE.Color(0.5, 0.45, 0.4), 8, 1, 0.8, 0.2, -2, 0.4);

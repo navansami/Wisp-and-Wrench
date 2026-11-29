@@ -3,6 +3,7 @@
  * threat level, rotating bounties and lifetime records (persisted).
  */
 import type { EnemyKind } from "./enemies";
+import { first, secondsSinceWake } from "./analytics";
 
 // ------------------------------------------------------------------ perks
 
@@ -137,12 +138,14 @@ export class Progression {
   }
 
   addXp(n: number) {
+    const before = this.level;
     this.xp += n;
     while (this.xp >= this.xpNeeded()) {
       this.xp -= this.xpNeeded();
       this.level++;
       this.pendingLevels++;
     }
+    if (this.level > before) first("first_levelup", { t_b: secondsSinceWake() });
   }
 
   /** Three distinct perk options, weighted toward commons. */

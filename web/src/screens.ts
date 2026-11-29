@@ -1,4 +1,5 @@
 import { audio } from "./audio";
+import { W10_DISCLOSURE, W10_SHARE_LABEL } from "./tuning";
 import { canFullscreen, exitFullscreen, goFullscreen, isFullscreen } from "./input";
 import { WEAPONS, type Upgrades, type WeaponId } from "./player";
 import type { Bounty, Perk } from "./progression";
@@ -46,10 +47,10 @@ export class Screens {
     this.screen(`
       <h1 class="logo">RUSTWAKE</h1>
       <p class="tag">The city fell to the Overseer. Every machine obeys — except one.<br/>Scavenge. Fight. Bring the relays back online.</p>`, btns);
-    this.el.querySelector(".screen")!.insertAdjacentHTML("beforeend", `<p class="small">${help}</p><p class="rotate">↻ Rotate your phone to landscape for the best experience</p>`);
+    this.el.querySelector(".screen")!.insertAdjacentHTML("beforeend", `<p class="small">${help}</p><p class="small disclosure">${W10_DISCLOSURE}</p><p class="rotate">↻ Rotate your phone to landscape for the best experience</p>`);
   }
 
-  pause(onResume: () => void, onRestart: () => void, vol: { music: number; sfx: number }, onVol: (m: number, s: number) => void, quality: number, onQuality: (q: number) => void, extra = "") {
+  pause(onResume: () => void, onRestart: () => void, vol: { music: number; sfx: number }, onVol: (m: number, s: number) => void, quality: number, onQuality: (q: number) => void, extra = "", analytics?: { enabled: boolean; onChange: (on: boolean) => void }) {
     this.screen(`<h2 class="logo" style="font-size:calc(48px * var(--k))">PAUSED</h2>${extra ? `<div class="pause-extra">${extra}</div>` : ""}
       <div class="panel" style="width:min(380px,90vw)">
         <label class="up"><span class="name">Music</span><input type="range" min="0" max="1" step="0.05" value="${vol.music}" data-m></label>
@@ -58,6 +59,8 @@ export class Screens {
           <select data-q style="font:inherit;background:#111;color:#eee;border:1px solid #444;padding:4px">
             ${["Low", "Medium", "High", "Ultra"].map((n, i) => `<option value="${i}" ${i === quality ? "selected" : ""}>${n}</option>`).join("")}
           </select></label>
+        <label class="share-stats"><span>${W10_SHARE_LABEL}</span><input type="checkbox" data-an ${analytics?.enabled ? "checked" : ""}></label>
+        <p class="small disclosure">${W10_DISCLOSURE}</p>
       </div>`, [["Resume", onResume], ...(canFullscreen() ? [[isFullscreen() ? "Exit Fullscreen" : "Fullscreen", () => {
         if (isFullscreen()) exitFullscreen(); else goFullscreen().then(err => { if (err) alert(err); });
         onResume();
@@ -66,6 +69,8 @@ export class Screens {
     const upd = () => onVol(+m.value, +s.value);
     m.oninput = upd; s.oninput = upd;
     (this.el.querySelector("[data-q]") as HTMLSelectElement).onchange = e => onQuality(+(e.target as HTMLSelectElement).value);
+    const share = this.el.querySelector("[data-an]") as HTMLInputElement | null;
+    if (share && analytics) share.addEventListener("change", () => analytics.onChange(share.checked));
   }
 
   perks(level: number, options: Perk[], stacks: (id: string) => number, onPick: (p: Perk) => void) {
