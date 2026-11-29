@@ -137,6 +137,9 @@ html, body {
   max-height: 86dvh; overflow: auto; text-align: left;
 }
 .panel h2 { font-family: "Chakra Petch"; letter-spacing: 0.16em; margin: 0 0 6px; color: #ffd9a8; }
+.panel.danger { border-top: 3px solid var(--red); }
+.btn.danger { background: transparent; border-color: var(--red); color: #ffd5d8; }
+.btn.danger:hover, .btn.danger:focus, .btn.danger:focus-visible { background: rgba(255, 45, 74, 0.18); }
 .up { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--edge); }
 .up .name { font-weight: 700; font-size: 18px; }
 .up .desc { color: var(--dim); font-size: 14px; }
@@ -265,3 +268,14 @@ html, body {
 .pause-extra { display: flex; flex-wrap: wrap; gap: calc(12px * var(--k)); justify-content: center; align-items: flex-start; }
 .pause-extra .panel { width: min(360px, 44vw) !important; padding: calc(10px * var(--k)) calc(16px * var(--k)); }
 @media (max-width: 600px) { .pause-extra .panel { width: 90vw !important; } }
+
+.confirm-host { position: absolute; inset: 0; z-index: 6; }
+.confirm-host:empty { display: none; }
+.screen.confirm { background: rgba(5, 6, 8, 0.96); }
+.screen.confirm .panel { text-align: center; background: #0e1216; }
+.screen.confirm .panel h2 { text-align: center; }
+.screen.confirm .panel p { margin: 8px 0 0; font-size: calc(17px * var(--k)); line-height: 1.4; color: var(--ink); }
+.screen.confirm .btn { min-height: 44px; background: #1a120e; }
+.screen.confirm .btn:hover, .screen.confirm .btn:focus, .screen.confirm .btn:focus-visible { background: #3a2418; outline: none; }
+.screen.confirm .btn.danger { background: #1a0c10; border-color: var(--red); color: #ffd5d8; }
+.screen.confirm .btn.danger:hover, .screen.confirm .btn.danger:focus, .screen.confirm .btn.danger:focus-visible { background: #3a1218; }

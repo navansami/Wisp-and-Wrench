@@ -13,6 +13,8 @@ import { Player, WEAPONS, type Upgrades, type WeaponId } from "./player";
 import { Enemy, type EnemyKind, type World } from "./enemies";
 import { Hud, worldToScreen, type MapMarker } from "./hud";
 import { Screens, upgradeCost } from "./screens";
+import { track } from "./analytics";
+import { campaignKeysToWipe, W4_NEW_GAME_BODY, W4_NEW_GAME_CONFIRM, W4_NEW_GAME_TITLE, W4_RETURN_BODY, W4_RETURN_CONFIRM, W4_RETURN_FINALE, W4_RETURN_SCRAP_TAX, W4_RETURN_TITLE, W4_SAVE_KEY } from "./tuning";
 import { makeCache, makeLoot, makeSafehouse, makeSky, makeTower, setTowerState, type Cache, type Loot, type LootKind, type Tower } from "./world";
 import { clamp, damp, flatDist, lerp } from "./util";
 import { Progression, type Bounty } from "./progression";
@@ -24,7 +26,6 @@ const QUALITY = [
   { pr: 1.35, shadows: true, bloom: true, ash: 800, flashes: 3 },
   { pr: 2.0, shadows: true, bloom: true, ash: 1000, flashes: 4 },
 ];
-const SAVE_KEY = "rustwake-save-v1";
 const DAY_LENGTH = 420; // seconds per full day/night cycle
 
 interface Save { towers: string[]; scrap: number; up: Upgrades; safehouse: string; kills: number; time: number; won: boolean; weapons?: WeaponId[]; weapon?: WeaponId }
@@ -235,7 +236,7 @@ export class Game implements World {
   private loadSave(): Save {
     const fresh: Save = { towers: [], scrap: 0, up: { damage: 0, rate: 0, armor: 0, battery: 0 }, safehouse: "Safehouse A", kills: 0, time: 0, won: false };
     try {
-      const s = localStorage.getItem(SAVE_KEY);
+      const s = localStorage.getItem(W4_SAVE_KEY);
       if (s) return { ...fresh, ...JSON.parse(s) };
     } catch { /* ignore */ }
     return fresh;
@@ -248,17 +249,19 @@ export class Game implements World {
     this.save.kills = this.kills;
     this.save.weapons = [...this.player.owned];
     this.save.weapon = this.player.weapon;
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch { /* ignore */ }
+    try { localStorage.setItem(W4_SAVE_KEY, JSON.stringify(this.save)); } catch { /* ignore */ }
   }
 
   private hasSave() {
-    try { return localStorage.getItem(SAVE_KEY) !== null; } catch { return false; }
+    try { return localStorage.getItem(W4_SAVE_KEY) !== null; } catch { return false; }
   }
 
   private applySave(fresh: boolean) {
     if (fresh) {
       this.save = { towers: [], scrap: 0, up: { damage: 0, rate: 0, armor: 0, battery: 0 }, safehouse: "Safehouse A", kills: 0, time: 0, won: false };
-      try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+      // In-memory wipe already happened. A failed removeItem must not throw or roll it back.
+      // Kept keys (meta, runs, tutorial, settings, daily-in-meta) are not in this list.
+      try { for (const key of campaignKeysToWipe()) localStorage.removeItem(key); } catch { /* ignore */ }
     }
     for (const t of this.towers) setTowerState(t, this.save.towers.includes(t.plaza.name) ? "online" : "dormant");
     this.player.scrap = this.save.scrap;
@@ -287,7 +290,9 @@ export class Game implements World {
     this.mode = "title";
     this.hud.show(false);
     this.input.showTouch(false);
-    this.screens.title(this.hasSave(), () => this.start(true), () => this.start(false), this.input.touch);
+    const saved = this.hasSave();
+    // No save: "Wake Up" starts immediately. A save's "New Game" has to be confirmed.
+    this.screens.title(saved, () => saved ? this.askNewGame("title") : this.start(true), () => this.start(false), this.input.touch);
   }
 
   private start(fresh: boolean) {
@@ -310,8 +315,40 @@ export class Game implements World {
     this.mode = "pause";
     document.exitPointerLock?.();
     this.input.showTouch(false);
-    this.screens.pause(() => this.resume(), () => { this.screens.hide(); this.start(true); }, audio.volume,
+    this.screens.pause(() => this.resume(), () => this.askReturn(), () => this.askNewGame("pause"), audio.volume,
       (m, s) => audio.setVolumes(m, s), this.quality, q => { this.quality = q; this.applyQuality(); }, this.screens.bountyList(this.prog.meta.bounties) + this.collectionHtml());
+  }
+
+  private askNewGame(from: "title" | "pause") {
+    this.screens.confirmDialog(W4_NEW_GAME_TITLE, W4_NEW_GAME_BODY, W4_NEW_GAME_CONFIRM, () => {
+      audio.play("powerdown");
+      track("save_wiped", { from });
+      this.start(true);
+    }, { danger: true });
+  }
+
+  private askReturn() {
+    const body = this.finale.active ? `${W4_RETURN_BODY} ${W4_RETURN_FINALE}` : W4_RETURN_BODY;
+    this.screens.confirmDialog(W4_RETURN_TITLE, body, W4_RETURN_CONFIRM, () => this.returnToSafehouse());
+  }
+
+  /** Ends the life with no scrap tax and no campaign wipe. Respawn matches death's Reboot. */
+  private returnToSafehouse() {
+    this.prog.endRun("abandon");
+    this.player.mods = this.prog.mods;
+    this.player.scrap -= Math.floor(this.player.scrap * W4_RETURN_SCRAP_TAX);
+    for (const e of this.enemies) this.release(e);
+    this.enemies = [];
+    this.finale.active = false;
+    for (const t of this.towers) if (t.state === "uplinking") { setTowerState(t, "dormant"); t.progress = 0; }
+    this.hud.uplinkProgress(false);
+    this.player.reset(this.safehousePos(), true);
+    this.writeSave();
+    // W1's face-the-target helper is not in this tree. Death's Reboot leaves yaw alone; so does Return.
+    this.lastSafe = true;
+    audio.play("battery");
+    track("return_safehouse");
+    this.resume();
   }
 
   private collectionHtml() {
@@ -338,7 +375,7 @@ export class Game implements World {
       document.exitPointerLock?.();
       this.input.showTouch(false);
       const best = this.prog.meta.bestScore;
-      const summary = this.prog.endRun();
+      const summary = this.prog.endRun("death");
       this.player.mods = this.prog.mods;
       this.screens.runSummary(summary, best, lost, () => {
         this.screens.hide();
@@ -1089,9 +1126,16 @@ export class Game implements World {
   tick = () => {
     const dt = Math.min(this.clock.getDelta(), 1 / 20);
     this.time += dt;
-    if (this.input.take("pause")) { if (this.mode === "play") this.pause(); else if (this.mode === "pause") this.resume(); else if (this.mode === "map") this.closeMap(); }
-    if (this.input.take("map")) { if (this.mode === "play") this.openMap(); else this.closeMap(); }
-    const sim = this.mode === "play" || this.mode === "dead" || this.mode === "title";
+    // ConfirmDialog freezes the sim (including the title orbit) and eats Esc / M so they can't resume under it.
+    const modal = this.screens.confirming;
+    if (modal) {
+      this.input.take("pause");
+      this.input.take("map");
+    } else {
+      if (this.input.take("pause")) { if (this.mode === "play") this.pause(); else if (this.mode === "pause") this.resume(); else if (this.mode === "map") this.closeMap(); }
+      if (this.input.take("map")) { if (this.mode === "play") this.openMap(); else this.closeMap(); }
+    }
+    const sim = !modal && (this.mode === "play" || this.mode === "dead" || this.mode === "title");
     if (sim) {
       // hit-stop: a few frames of slow motion on kills sells the impact
       this.slowT = Math.max(0, this.slowT - dt);

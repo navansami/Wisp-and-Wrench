@@ -63,6 +63,13 @@ export function makeBounty(level: number, exclude: BountyType[] = []): Bounty {
 const META_KEY = "rustwake-meta-v1";
 export interface Meta { bestScore: number; bestCombo: number; bestLevel: number; totalKills: number; runs: number; bounties: Bounty[]; cores: string[]; totalShards: number }
 
+/** How a life ended. W8 records "abandon" on Best Runs when Return to safehouse confirms. */
+export type RunEnd = "death" | "abandon";
+export interface RunSummary {
+  score: number; level: number; kills: number; combo: number; shards: number;
+  perks: [string, number][]; record: boolean; end: RunEnd;
+}
+
 export const SCORE: Record<EnemyKind, number> = { rogue: 100, drone: 90, seeker: 60, enforcer: 650 };
 export const XP: Record<EnemyKind, number> = { rogue: 12, drone: 11, seeker: 7, enforcer: 70 };
 export const COMBO_CALLS: [number, string][] = [[5, "KILLING SPREE"], [10, "RAMPAGE"], [15, "UNSTOPPABLE"], [25, "MACHINE GOD"], [40, "OVERSEER'S NIGHTMARE"]];
@@ -86,6 +93,8 @@ export class Progression {
   runShards = 0;
   streak = 0;
   streakT = 0;
+  /** Last life, including `end: "abandon"` for Return to safehouse. W8 persists this; nothing writes `rustwake-runs-v1` yet. */
+  lastSummary: RunSummary | null = null;
   meta: Meta;
 
   constructor() {
@@ -191,8 +200,9 @@ export class Progression {
   }
 
   /** End of a life: record bests, return the summary, reset the run. */
-  endRun() {
-    const summary = { score: this.score, level: this.level, kills: this.runKills, combo: this.bestCombo, shards: this.runShards, perks: [...this.perks.entries()], record: this.score > this.meta.bestScore && this.score > 0 };
+  endRun(end: RunEnd = "death") {
+    const summary: RunSummary = { score: this.score, level: this.level, kills: this.runKills, combo: this.bestCombo, shards: this.runShards, perks: [...this.perks.entries()], record: this.score > this.meta.bestScore && this.score > 0, end };
+    this.lastSummary = summary;
     this.meta.bestScore = Math.max(this.meta.bestScore, this.score);
     this.meta.bestCombo = Math.max(this.meta.bestCombo, this.bestCombo);
     this.meta.bestLevel = Math.max(this.meta.bestLevel, this.level);
