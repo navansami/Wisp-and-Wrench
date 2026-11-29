@@ -16,6 +16,7 @@ import { Screens, upgradeCost } from "./screens";
 import { makeCache, makeLoot, makeSafehouse, makeSky, makeTower, setTowerState, type Cache, type Loot, type LootKind, type Tower } from "./world";
 import { clamp, damp, flatDist, lerp } from "./util";
 import { Progression, type Bounty } from "./progression";
+import { Shards, type Core, type Pick } from "./shards";
 
 const QUALITY = [
   { pr: 0.75, shadows: false, bloom: false, ash: 300, flashes: 0 },
@@ -82,6 +83,8 @@ export class Game implements World {
   // district atmosphere, smoothly blended as you move
   private atmo = { fog: new THREE.Color("#7a5238"), density: 1, light: new THREE.Color("#c9a27a"), ambient: { embers: 0, spores: 0, rain: 0 } };
   private lastMarkers: MapMarker[] = [];
+  shards: Shards;
+  private safeSpots: { x: number; z: number }[] = [];
 
   private openMap() {
     if (this.mode !== "play") return;
@@ -89,7 +92,8 @@ export class Game implements World {
     document.exitPointerLock?.();
     this.input.showTouch(false);
     const caches = this.caches.filter(c => !c.open).map(c => ({ x: c.pos.x, z: c.pos.z, color: "#f4c542", shape: "dot" as const, size: 4 }));
-    this.hud.drawFullMap(this.player.pos.x, this.player.pos.z, this.yaw, [...this.lastMarkers.filter(m => m.shape !== "dot"), ...caches]);
+    const cores = this.shards.cores.filter(c => !c.taken).map(c => ({ x: c.pos.x, z: c.pos.z, color: "#ffc23c", shape: "star" as const, size: 6 }));
+    this.hud.drawFullMap(this.player.pos.x, this.player.pos.z, this.yaw, [...this.lastMarkers.filter(m => m.shape !== "dot" && m.shape !== "star"), ...caches, ...cores]);
     this.hud.showMap(true);
     audio.play("ui");
   }
@@ -130,6 +134,8 @@ export class Game implements World {
     }
     this.spire = this.city.plazas.find(p => p.kind === "spire")!;
     this.placeCaches();
+    this.safeSpots = this.safehouses.map(s => ({ x: s.plaza.x, z: s.plaza.z }));
+    this.shards = new Shards(this.scene, this.col, this.prog.meta.cores);
 
     this.player = new Player(models, this.scene, this.col, {
       findTarget: (o, d) => this.findTarget(o, d),
@@ -265,6 +271,7 @@ export class Game implements World {
     this.enemies = [];
     for (const l of this.loot) this.scene.remove(l.mesh);
     this.loot = [];
+    this.shards?.clear();
     this.player.reset(this.safehousePos(), true);
     this.yaw = Math.PI * 0.75;
   }
@@ -304,7 +311,16 @@ export class Game implements World {
     document.exitPointerLock?.();
     this.input.showTouch(false);
     this.screens.pause(() => this.resume(), () => { this.screens.hide(); this.start(true); }, audio.volume,
-      (m, s) => audio.setVolumes(m, s), this.quality, q => { this.quality = q; this.applyQuality(); }, this.screens.bountyList(this.prog.meta.bounties));
+      (m, s) => audio.setVolumes(m, s), this.quality, q => { this.quality = q; this.applyQuality(); }, this.screens.bountyList(this.prog.meta.bounties) + this.collectionHtml());
+  }
+
+  private collectionHtml() {
+    const m = this.prog.meta, all = this.shards.cores;
+    const rows = Object.keys(THEMES).map(d => {
+      const inD = all.filter(c => c.district === d), got = inD.filter(c => c.taken).length;
+      return `<li${got === inD.length ? ' class="done"' : ""}>${d}<span>${"◆".repeat(got)}${"◇".repeat(inD.length - got)}</span></li>`;
+    }).join("");
+    return `<div class="panel" style="width:min(380px,90vw)"><h2 style="font-size:16px">PRIME CORES ${all.filter(c => c.taken).length}/${all.length}</h2><ul class="blist cores">${rows}</ul><p class="small">${m.totalShards.toLocaleString()} shards collected · best ${m.bestScore.toLocaleString()} pts</p></div>`;
   }
 
   private resume() {
@@ -504,6 +520,7 @@ export class Game implements World {
     const sp = worldToScreen(e.center(), this.camera, innerWidth, innerHeight);
     if (sp) this.hud.popup(sp.x, sp.y, `+${gained}`, e.elite ? "#ffb020" : "#ffd9a8", e.elite || e.kind === "enforcer");
     if (call) { this.hud.announce(call); audio.play("upgrade"); }
+    this.shards.burst(e.center(), e.elite ? 10 : e.kind === "enforcer" ? 8 : e.kind === "seeker" ? 2 : 3, e.elite);
     this.slowT = e.kind === "enforcer" || e.elite ? 0.16 : 0.05;
     const m = this.prog.mods;
     if (m.leech) this.player.hp = Math.min(this.player.maxHp, this.player.hp + m.leech);
@@ -519,6 +536,58 @@ export class Game implements World {
       ...this.prog.bounty("combo", this.prog.combo, undefined, true),
     ];
     this.payBounties(done);
+  }
+
+  private onShard(p: Pick) {
+    const pr = this.prog;
+    const gained = pr.shard(p.prime);
+    audio.chime(pr.streak - 1, p.prime);
+    this.parts.burst(p.at, p.prime ? 22 : 6, p.prime ? new THREE.Color(1, 0.75, 0.2) : new THREE.Color(0.4, 0.95, 1), p.prime ? 6 : 3.5, 0.15, 0.3, 0.2, 0);
+    const sp = worldToScreen(p.at, this.camera, innerWidth, innerHeight);
+    if (sp) this.hud.popup(sp.x, sp.y, `+${gained}`, p.prime ? "#ffc23c" : "#8ff4ff", p.prime);
+    if (!this.hintFlags.has("shard")) { this.hintFlags.add("shard"); this.hud.hint("Shards are points — grab them quickly to build a streak", 5); }
+    const done = this.prog.bounty("shards");
+    if (p.trailDone && p.trailSize >= 6) {
+      const b = pr.bonus(20 * p.trailSize, 6);
+      this.hud.announce(`TRAIL CLEAR +${b}`, "#8ff4ff");
+      audio.play("trail");
+      done.push(...pr.bounty("trail"));
+    }
+    if (pr.streak === 20 || pr.streak === 40 || pr.streak === 75) { this.hud.announce(`${pr.streak} SHARD STREAK`, "#8ff4ff"); this.prog.bonus(pr.streak * 15); }
+    this.payBounties(done);
+  }
+
+  private onCore(c: Core) {
+    const pr = this.prog, all = this.shards.cores;
+    pr.meta.cores.push(c.id);
+    const pts = pr.bonus(1500, 60);
+    const inD = all.filter(x => x.district === c.district), got = inD.filter(x => x.taken).length;
+    const total = all.filter(x => x.taken).length;
+    const complete = got === inD.length;
+    this.player.scrap += complete ? 190 : 40;
+    this.hud.announce(complete ? "DISTRICT COMPLETE" : "PRIME CORE", "#ffc23c");
+    this.hud.toast(`PRIME CORE ${total}/${all.length}`, complete ? `All ${inD.length} cores in ${c.district} · +${pts} · +⚙190` : `${c.district} ${got}/${inD.length} · +${pts} · +⚙40`, 5);
+    const at = c.pos.clone().setY(1.6);
+    this.parts.burst(at, 70, new THREE.Color(1, 0.75, 0.2), 9, 0.3, 0.9, 0.4, 0);
+    this.flashes.flash(at, 0xffc23c, 6, 10);
+    this.cameraShake(0.25);
+    this.slowT = 0.2;
+    audio.play("core");
+    pr.saveMeta();
+    this.payBounties(pr.bounty("core"));
+    this.writeSave();
+  }
+
+  private updateShards(dt: number) {
+    const pl = this.player, playing = this.mode === "play";
+    this.shards.update(dt, this.time, pl.pos, pl.alive && playing, this.prog.mods.magnet, playing, this.safeSpots, this.input.touch ? 8 : 10, p => this.onShard(p));
+    if (!playing || !pl.alive) return;
+    const c = this.shards.checkCores(pl.pos);
+    if (c) this.onCore(c);
+    if (!this.hintFlags.has("core") && this.shards.cores.some(k => !k.taken && flatDist(k.pos, pl.pos) < 45)) {
+      this.hintFlags.add("core");
+      this.hud.hint("A gold beam marks a Prime Core — 27 are hidden across the city", 6);
+    }
   }
 
   private payBounties(done: Bounty[]) {
@@ -996,6 +1065,8 @@ export class Game implements World {
     for (const s of this.safehouses) markers.push({ x: s.plaza.x, z: s.plaza.z, color: "#4dff88", shape: "square", size: 5 });
     markers.push({ x: this.spire.x, z: this.spire.z, color: "#ff2d4a", shape: "ring", size: 9 });
     for (const c of this.caches) if (!c.open && flatDist(c.pos, pl.pos) < 70) markers.push({ x: c.pos.x, z: c.pos.z, color: "#f4c542", shape: "dot", size: 3 });
+    for (const t of this.shards.trails) if (Math.hypot(t.cx - pl.pos.x, t.cz - pl.pos.z) < 70) markers.push({ x: t.cx, z: t.cz, color: "#8ff4ff", shape: "dot", size: 2.5 });
+    for (const c of this.shards.cores) if (!c.taken && flatDist(c.pos, pl.pos) < 110) markers.push({ x: c.pos.x, z: c.pos.z, color: "#ffc23c", shape: "star", size: 6 });
     for (const e of this.enemies) if (e.alive && flatDist(e.pos, pl.pos) < 60) markers.push({ x: e.pos.x, z: e.pos.z, color: e.alert ? "#ff2d4a" : "#a33", shape: "dot", size: e.kind === "enforcer" ? 6 : 4 });
     this.hud.drawMap(pl.pos.x, pl.pos.z, this.yaw, markers, this.city.plazas);
     this.lastMarkers = markers;
@@ -1035,6 +1106,7 @@ export class Game implements World {
         this.enemies = this.enemies.filter(e => !e.removed);
         this.shots.update(simDt, this.shotHit);
         this.updateLoot(simDt);
+        this.updateShards(simDt);
         if (this.mode === "play") {
           this.updateObjectives(simDt);
           this.updateSpawns(simDt);

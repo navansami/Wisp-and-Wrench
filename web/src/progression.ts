@@ -31,7 +31,7 @@ export const PERKS: Perk[] = [
 
 // ------------------------------------------------------------------ bounties
 
-export type BountyType = "kill" | "punch" | "blast" | "combo" | "elite" | "scrap" | "relay" | "threat";
+export type BountyType = "kill" | "punch" | "blast" | "combo" | "elite" | "scrap" | "relay" | "threat" | "shards" | "core" | "trail";
 export interface Bounty { type: BountyType; kind?: EnemyKind; goal: number; progress: number; reward: number; text: string }
 
 const KIND_NAMES: Record<EnemyKind, string> = { rogue: "rogue units", drone: "drones", seeker: "seekers", enforcer: "Enforcers" };
@@ -46,6 +46,9 @@ export function makeBounty(level: number, exclude: BountyType[] = []): Bounty {
     () => { const goal = 2 + Math.floor(Math.random() * 3); return { type: "elite", goal, progress: 0, reward: 60 + goal * 20, text: `Destroy ${goal} gold elites` }; },
     () => { const goal = 60 + Math.floor(Math.random() * 6) * 20; return { type: "scrap", goal, progress: 0, reward: Math.round(goal * 0.5), text: `Collect ${goal} scrap` }; },
     () => ({ type: "relay", goal: 1, progress: 0, reward: 70, text: "Bring a relay online" }),
+    () => { const goal = 80 + Math.floor(Math.random() * 6) * 20; return { type: "shards", goal, progress: 0, reward: 30 + Math.round(goal * 0.4), text: `Collect ${goal} shards` }; },
+    () => { const goal = 3 + Math.floor(Math.random() * 4); return { type: "trail", goal, progress: 0, reward: 35 + goal * 10, text: `Clear ${goal} full shard trails` }; },
+    () => ({ type: "core", goal: 1, progress: 0, reward: 90, text: "Find a gold Prime Core" }),
     () => { const goal = 3 + Math.floor(Math.random() * 2); return { type: "threat", goal, progress: 0, reward: 50 + goal * 20, text: `Survive to Threat ${"★".repeat(goal)}` }; },
   ];
   for (let i = 0; i < 20; i++) {
@@ -58,7 +61,7 @@ export function makeBounty(level: number, exclude: BountyType[] = []): Bounty {
 // ------------------------------------------------------------------ progression
 
 const META_KEY = "rustwake-meta-v1";
-export interface Meta { bestScore: number; bestCombo: number; bestLevel: number; totalKills: number; runs: number; bounties: Bounty[] }
+export interface Meta { bestScore: number; bestCombo: number; bestLevel: number; totalKills: number; runs: number; bounties: Bounty[]; cores: string[]; totalShards: number }
 
 export const SCORE: Record<EnemyKind, number> = { rogue: 100, drone: 90, seeker: 60, enforcer: 650 };
 export const XP: Record<EnemyKind, number> = { rogue: 12, drone: 11, seeker: 7, enforcer: 70 };
@@ -80,10 +83,13 @@ export class Progression {
   heatT = 0;
   heatKills = 0;
   scrapCarry = 0;
+  runShards = 0;
+  streak = 0;
+  streakT = 0;
   meta: Meta;
 
   constructor() {
-    const fresh: Meta = { bestScore: 0, bestCombo: 0, bestLevel: 1, totalKills: 0, runs: 0, bounties: [] };
+    const fresh: Meta = { bestScore: 0, bestCombo: 0, bestLevel: 1, totalKills: 0, runs: 0, bounties: [], cores: [], totalShards: 0 };
     try { this.meta = { ...fresh, ...JSON.parse(localStorage.getItem(META_KEY) || "{}") }; } catch { this.meta = fresh; }
     while (this.meta.bounties.length < 3) this.meta.bounties.push(makeBounty(1, this.meta.bounties.map(b => b.type)));
   }
@@ -107,6 +113,27 @@ export class Progression {
     this.addXp(XP[kind] * (elite ? 3 : 1));
     const call = COMBO_CALLS.find(([n]) => n === this.combo)?.[1] ?? null;
     return { gained, call };
+  }
+
+  /** A shard picked up: returns points gained. Quick pickups build a streak that's worth more. */
+  shard(prime: boolean) {
+    this.streak = this.streakT > 0 ? this.streak + 1 : 1;
+    this.streakT = 1.6;
+    this.runShards++;
+    this.meta.totalShards++;
+    const base = prime ? 250 : 10;
+    const gained = Math.round(base * (1 + Math.min(this.streak, 30) * 0.1) * this.heatMult);
+    this.score += gained;
+    this.addXp(prime ? 12 : 1);
+    return gained;
+  }
+
+  /** Bonus points (trail cleared, cores...). */
+  bonus(points: number, xp = 0) {
+    const gained = Math.round(points * this.heatMult);
+    this.score += gained;
+    if (xp) this.addXp(xp);
+    return gained;
   }
 
   addXp(n: number) {
@@ -140,6 +167,7 @@ export class Progression {
 
   update(dt: number, safe: boolean) {
     if (this.comboT > 0) { this.comboT -= dt; if (this.comboT <= 0) this.combo = 0; }
+    if (this.streakT > 0) { this.streakT -= dt; if (this.streakT <= 0) this.streak = 0; }
     if (safe) { this.heatT = 0; this.heatKills = 0; }
     else this.heatT += dt;
     const prev = this.heat;
@@ -164,13 +192,13 @@ export class Progression {
 
   /** End of a life: record bests, return the summary, reset the run. */
   endRun() {
-    const summary = { score: this.score, level: this.level, kills: this.runKills, combo: this.bestCombo, perks: [...this.perks.entries()], record: this.score > this.meta.bestScore && this.score > 0 };
+    const summary = { score: this.score, level: this.level, kills: this.runKills, combo: this.bestCombo, shards: this.runShards, perks: [...this.perks.entries()], record: this.score > this.meta.bestScore && this.score > 0 };
     this.meta.bestScore = Math.max(this.meta.bestScore, this.score);
     this.meta.bestCombo = Math.max(this.meta.bestCombo, this.bestCombo);
     this.meta.bestLevel = Math.max(this.meta.bestLevel, this.level);
     this.meta.runs++;
     this.saveMeta();
-    this.level = 1; this.xp = 0; this.score = 0; this.runKills = 0; this.combo = 0; this.comboT = 0; this.bestCombo = 0;
+    this.level = 1; this.xp = 0; this.score = 0; this.runKills = 0; this.combo = 0; this.comboT = 0; this.bestCombo = 0; this.runShards = 0; this.streak = 0; this.streakT = 0;
     this.perks.clear(); this.mods = baseMods(); this.pendingLevels = 0; this.heat = 1; this.heatT = 0; this.heatKills = 0;
     return summary;
   }

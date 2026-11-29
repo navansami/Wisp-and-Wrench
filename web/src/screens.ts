@@ -50,7 +50,7 @@ export class Screens {
   }
 
   pause(onResume: () => void, onRestart: () => void, vol: { music: number; sfx: number }, onVol: (m: number, s: number) => void, quality: number, onQuality: (q: number) => void, extra = "") {
-    this.screen(`<h2 class="logo" style="font-size:48px">PAUSED</h2>${extra}
+    this.screen(`<h2 class="logo" style="font-size:calc(48px * var(--k))">PAUSED</h2>${extra ? `<div class="pause-extra">${extra}</div>` : ""}
       <div class="panel" style="width:min(380px,90vw)">
         <label class="up"><span class="name">Music</span><input type="range" min="0" max="1" step="0.05" value="${vol.music}" data-m></label>
         <label class="up"><span class="name">Effects</span><input type="range" min="0" max="1" step="0.05" value="${vol.sfx}" data-s></label>
@@ -84,7 +84,7 @@ export class Screens {
     }));
   }
 
-  runSummary(s: { score: number; level: number; kills: number; combo: number; record: boolean }, best: number, lost: number, onRespawn: () => void) {
+  runSummary(s: { score: number; level: number; kills: number; combo: number; shards?: number; record: boolean }, best: number, lost: number, onRespawn: () => void) {
     this.screen(`<h1 class="logo" style="font-size:calc(44px * var(--k));background:linear-gradient(#ff8a7a,#a3150a);-webkit-background-clip:text;background-clip:text">SYSTEM FAILURE</h1>
       ${s.record ? `<div class="record">★ NEW RECORD ★</div>` : ""}
       <dl class="summary">
@@ -93,7 +93,7 @@ export class Screens {
         <dt>Level</dt><dd>${s.level}</dd>
         <dt>Kills</dt><dd>${s.kills}</dd>
         <dt>Best combo</dt><dd>${s.combo}×</dd>
-        <dt></dt><dd></dd>
+        <dt>Shards</dt><dd>${s.shards ?? 0}</dd>
       </dl>
       <p class="small">Back to the last safehouse${lost ? ` · ${lost} scrap lost` : ""} · upgrades and weapons kept</p>`, [["Reboot", onRespawn]]);
   }

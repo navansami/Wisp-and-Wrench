@@ -67,6 +67,17 @@ export class Audio {
     o.start(t); o.stop(t + dur + 0.05);
   }
 
+  /** Shard pickup: each pickup in a streak climbs a major scale, which is what makes trails so moreish. */
+  chime(step: number, prime = false) {
+    if (!this.ctx) return;
+    const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+    const n = scale[Math.min(step, scale.length - 1)] + Math.floor(Math.max(0, step - scale.length + 1) / 3);
+    const f = 880 * Math.pow(2, n / 12);
+    this.tone("sine", f, f, 0.16, 0.13);
+    this.tone("triangle", f * 2, f * 2, 0.08, 0.05);
+    if (prime) [0, 4, 7, 12].forEach((k, i) => setTimeout(() => this.tone("triangle", 660 * Math.pow(2, k / 12), 660 * Math.pow(2, k / 12), 0.3, 0.16), i * 70));
+  }
+
   /** pan: -1..1, dist: attenuates distant sounds */
   play(name: string, pan = 0, dist = 0) {
     if (!this.ctx) return;
@@ -94,6 +105,8 @@ export class Audio {
       case "uplink": this.tone("sine", 330, 990, 1.2, 0.25); this.tone("triangle", 495, 1485, 1.4, 0.15); break;
       case "upgrade": [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone("triangle", f, f, 0.25, 0.2), i * 90)); break;
       case "death": this.tone("sawtooth", 400, 30, 1.6, 0.35); this.noise(1.2, "lowpass", 500, 1, 0.5); break;
+      case "trail": [784, 988, 1175, 1568].forEach((f, i) => setTimeout(() => this.tone("sine", f, f, 0.18, 0.14), i * 55)); break;
+      case "core": [392, 523, 659, 784, 1046, 1318].forEach((f, i) => setTimeout(() => { this.tone("triangle", f, f, 0.5, 0.18); this.tone("sine", f * 2, f * 2, 0.4, 0.06); }, i * 85)); break;
       case "ui": this.tone("triangle", 1200, 1000, 0.05, 0.08); break;
     }
   }

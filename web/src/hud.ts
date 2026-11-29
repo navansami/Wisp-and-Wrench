@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { DISTRICTS, HALF, type Plaza } from "./city";
 
-export interface MapMarker { x: number; z: number; color: string; shape: "dot" | "diamond" | "square" | "ring"; size?: number }
+export interface MapMarker { x: number; z: number; color: string; shape: "dot" | "diamond" | "square" | "ring" | "star"; size?: number }
 
 export class Hud {
   el: HTMLDivElement;
@@ -74,7 +74,7 @@ export class Hud {
     this.mapEl = document.createElement("div");
     this.mapEl.className = "mapov hidden";
     this.mapEl.innerHTML = `<canvas width="1024" height="1024"></canvas>
-      <div class="legend"><span style="color:#46f0ff">◆ relay online</span><span style="color:#ff5a3c">◆ relay dormant</span><span style="color:#4dff88">■ safehouse</span><span style="color:#ff2d4a">◯ the Spire</span><span style="color:#f4c542">• cache</span><span class="small">tap / M to close</span></div>`;
+      <div class="legend"><span style="color:#46f0ff">◆ relay online</span><span style="color:#ff5a3c">◆ relay dormant</span><span style="color:#4dff88">■ safehouse</span><span style="color:#ff2d4a">◯ the Spire</span><span style="color:#f4c542">• cache</span><span style="color:#ffc23c">★ prime core</span><span class="small">tap / M to close</span></div>`;
     ui.appendChild(this.mapEl);
     this.mapCanvas = this.mapEl.querySelector("canvas")!;
   }
@@ -114,7 +114,10 @@ export class Hud {
     const th = `THREAT ${"★".repeat(heat)}${"☆".repeat(5 - heat)}`;
     if (this.threatEl.textContent !== th) { this.threatEl.textContent = th; this.threatEl.dataset.h = String(heat); }
     const sc = score.toLocaleString();
-    if (this.scoreEl.textContent !== sc) this.scoreEl.textContent = sc;
+    if (this.scoreEl.textContent !== sc) {
+      this.scoreEl.textContent = sc;
+      this.scoreEl.classList.remove("bump"); void this.scoreEl.offsetWidth; this.scoreEl.classList.add("bump");
+    }
   }
 
   combo(n: number, mult: number, frac: number) {
@@ -182,6 +185,7 @@ export class Hud {
       if (m.shape === "dot") { g.beginPath(); g.arc(x, y, s * 0.5, 0, Math.PI * 2); g.fill(); }
       else if (m.shape === "square") g.fillRect(x - s, y - s, s * 2, s * 2);
       else if (m.shape === "ring") { g.beginPath(); g.arc(x, y, s, 0, Math.PI * 2); g.stroke(); }
+      else if (m.shape === "star") { g.beginPath(); for (let k = 0; k < 10; k++) { const r = k % 2 ? s * 0.45 : s * 1.1, a = (k / 10) * Math.PI * 2 - Math.PI / 2; g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } g.closePath(); g.fill(); }
       else { g.beginPath(); g.moveTo(x, y - s * 1.3); g.lineTo(x + s, y); g.lineTo(x, y + s * 1.3); g.lineTo(x - s, y); g.closePath(); g.fill(); }
     }
     g.save();
@@ -240,6 +244,7 @@ export class Hud {
       if (m.shape === "dot") { g.beginPath(); g.arc(x, y, s * 0.6, 0, Math.PI * 2); g.fill(); }
       else if (m.shape === "square") g.fillRect(x - s, y - s, s * 2, s * 2);
       else if (m.shape === "ring") { g.beginPath(); g.arc(x, y, s, 0, Math.PI * 2); g.stroke(); }
+      else if (m.shape === "star") { g.beginPath(); for (let k = 0; k < 10; k++) { const r = k % 2 ? s * 0.45 : s * 1.1, a = (k / 10) * Math.PI * 2 - Math.PI / 2; g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } g.closePath(); g.fill(); }
       else { g.beginPath(); g.moveTo(x, y - s * 1.3); g.lineTo(x + s, y); g.lineTo(x, y + s * 1.3); g.lineTo(x - s, y); g.closePath(); g.fill(); }
     }
     void plazas;

@@ -188,6 +188,13 @@ html, body {
   font-family: "Chakra Petch"; font-weight: 700; font-size: calc(18px * var(--k)); color: #ffd9a8; letter-spacing: 0.12em;
   text-shadow: 0 0 10px #000; pointer-events: none;
 }
+.score::after { content: " PTS"; font-size: 0.6em; color: #b89a7a; letter-spacing: 0.2em; }
+.score.bump { animation: scorebump 0.25s ease-out; }
+@keyframes scorebump { 0% { transform: translateX(-50%) scale(1.25); color: #fff; } 100% { transform: translateX(-50%) scale(1); } }
+.blist.cores li.done { color: #ffc23c; }
+.blist.cores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px; }
+.blist.cores li { display: block !important; font-size: calc(11px * var(--k)) !important; padding: 3px 0 !important; border: 0 !important; line-height: 1.25; }
+.blist.cores span { display: block; color: #ffc23c; letter-spacing: 0.15em; }
 .combo {
   position: absolute; right: calc(var(--map) + 30px + var(--safe-r)); top: calc(var(--map) * 0.55 + 20px); text-align: right;
   font-family: "Chakra Petch"; pointer-events: none; transition: opacity 0.3s; text-shadow: 0 0 12px rgba(0,0,0,0.9);
@@ -254,3 +261,7 @@ html, body {
 /* full-screen menus hide the HUD underneath so nothing ghosts through */
 #ui:has(.screen) #hud { visibility: hidden; }
 .screen .small { font-size: calc(13px * var(--k)); }
+.screen > * { flex-shrink: 0; }
+.pause-extra { display: flex; flex-wrap: wrap; gap: calc(12px * var(--k)); justify-content: center; align-items: flex-start; }
+.pause-extra .panel { width: min(360px, 44vw) !important; padding: calc(10px * var(--k)) calc(16px * var(--k)); }
+@media (max-width: 600px) { .pause-extra .panel { width: 90vw !important; } }
