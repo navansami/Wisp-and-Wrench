@@ -1,6 +1,9 @@
+import { startAnalytics } from "./analytics";
 import { Game } from "./game";
 import { loadModels } from "./models";
 import { Screens } from "./screens";
+
+startAnalytics();
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const ui = document.getElementById("ui") as HTMLDivElement;

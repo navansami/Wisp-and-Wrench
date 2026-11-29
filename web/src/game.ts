@@ -17,6 +17,7 @@ import { makeCache, makeLoot, makeSafehouse, makeSky, makeTower, setTowerState, 
 import { clamp, damp, flatDist, lerp } from "./util";
 import { Progression, type Bounty } from "./progression";
 import { Shards, type Core, type Pick } from "./shards";
+import { bindSession, consent, first, markWake, secondsSinceWake, setAnalytics, track, trackSetting, type DeathCause } from "./analytics";
 
 const QUALITY = [
   { pr: 0.75, shadows: false, bloom: false, ash: 300, flashes: 0 },
@@ -85,6 +86,9 @@ export class Game implements World {
   private lastMarkers: MapMarker[] = [];
   shards: Shards;
   private safeSpots: { x: number; z: number }[] = [];
+  /** A life is open from wake/reboot until death, victory, abandon, or restart. */
+  private runOpen = false;
+  private reportedBoot = false;
 
   private openMap() {
     if (this.mode !== "play") return;
@@ -143,6 +147,7 @@ export class Game implements World {
       melee: (c, f, dmg) => this.melee(c, f, dmg),
       onDamaged: a => { this.hud.hurt(a); this.cameraShake(0.15 + a / 60); navigator.vibrate?.(30); },
       onDeath: () => this.onPlayerDeath(),
+      onBatteryEmpty: () => track("battery_dead", { t_b: secondsSinceWake() }),
     });
     this.hud = new Hud(ui, this.city.minimap);
     this.input.onFullscreenError = msg => this.hud.hint(msg, 6);
@@ -160,6 +165,11 @@ export class Game implements World {
     addEventListener("resize", () => this.resize());
     this.resize();
     document.addEventListener("visibilitychange", () => { if (document.hidden && this.mode === "play") this.pause(); });
+    bindSession(() => ({
+      relays: this.towers.filter(t => t.state === "online").length,
+      runOpen: this.runOpen,
+      closeRun: () => { this.runOpen = false; },
+    }));
     this.titleScreen();
   }
 
@@ -288,9 +298,23 @@ export class Game implements World {
     this.hud.show(false);
     this.input.showTouch(false);
     this.screens.title(this.hasSave(), () => this.start(true), () => this.start(false), this.input.touch);
+    if (!this.reportedBoot) {
+      this.reportedBoot = true;
+      track("boot_loaded", { ms_b: performance.now(), touch: this.input.touch });
+    }
   }
 
   private start(fresh: boolean) {
+    const fromTitle = this.mode === "title";
+    // Pause → Restart also calls start(true). That is not a new wake, and it must not reset the session clock.
+    if (fromTitle) {
+      markWake();
+      track("wake_clicked", { mode: fresh ? "new" : "continue" });
+    } else if (this.runOpen) {
+      this.runOpen = false;
+      track("run_end", { end: "abandon", cause: null });
+    }
+    if (fresh && this.hasSave()) track("save_wiped", { from: fromTitle ? "title" : "pause" });
     audio.unlock();
     this.applySave(fresh);
     this.screens.hide();
@@ -303,6 +327,7 @@ export class Game implements World {
     } else this.canvas.requestPointerLock?.();
     this.hud.toast(fresh ? "UNIT 7 ONLINE" : "REBOOTED", fresh ? "The Overseer owns these streets. Not you." : this.save.safehouse, 4);
     if (fresh) setTimeout(() => this.hud.hint(this.input.touch ? "Hold FIRE — it locks onto the nearest hostile" : "Click to fire · Q to punch · Shift to dash", 6), 4200);
+    this.runOpen = true;
   }
 
   pause() {
@@ -311,7 +336,8 @@ export class Game implements World {
     document.exitPointerLock?.();
     this.input.showTouch(false);
     this.screens.pause(() => this.resume(), () => { this.screens.hide(); this.start(true); }, audio.volume,
-      (m, s) => audio.setVolumes(m, s), this.quality, q => { this.quality = q; this.applyQuality(); }, this.screens.bountyList(this.prog.meta.bounties) + this.collectionHtml());
+      (m, s) => audio.setVolumes(m, s), this.quality, q => { this.quality = q; this.applyQuality(); trackSetting("quality"); }, this.screens.bountyList(this.prog.meta.bounties) + this.collectionHtml(),
+      { enabled: consent(), onChange: setAnalytics });
   }
 
   private collectionHtml() {
@@ -331,6 +357,12 @@ export class Game implements World {
   }
 
   private onPlayerDeath() {
+    const cause = this.player.lastCause;
+    first("first_death", { t_b: secondsSinceWake(), cause });
+    if (this.runOpen) {
+      this.runOpen = false;
+      track("run_end", { end: "death", cause });
+    }
     this.mode = "dead";
     const lost = Math.floor(this.player.scrap * 0.25);
     this.player.scrap -= lost;
@@ -348,6 +380,7 @@ export class Game implements World {
         for (const t of this.towers) if (t.state === "uplinking") { setTowerState(t, "dormant"); t.progress = 0; }
         this.player.reset(this.safehousePos(), true);
         this.writeSave();
+        this.runOpen = true;
         this.mode = "play";
         this.input.showTouch(true);
         if (!this.input.touch) this.canvas.requestPointerLock?.();
@@ -356,6 +389,7 @@ export class Game implements World {
   }
 
   private openBench() {
+    first("bench_first", { t_b: secondsSinceWake() });
     this.mode = "bench";
     document.exitPointerLock?.();
     this.input.showTouch(false);
@@ -487,7 +521,7 @@ export class Game implements World {
     } else if (this.player.alive) {
       const pc = this.player.pos.clone().setY(this.player.pos.y + 1.0);
       if (sphereHit(pc, 0.6)) {
-        this.player.hurt(s.damage);
+        this.player.hurt(s.damage, s.cause);
         this.parts.burst(pc, 10, new THREE.Color(1, 0.25, 0.25), 6, 0.25, 0.3);
         return true;
       }
@@ -515,6 +549,7 @@ export class Game implements World {
 
   onKill(e: Enemy) {
     this.kills++;
+    first("first_kill", { t_b: secondsSinceWake() });
     if (this.kills === 1) this.hud.hint("Enemies drop scrap — spend it at a safehouse workbench", 5);
     const { gained, call } = this.prog.kill(e.kind, e.elite);
     const sp = worldToScreen(e.center(), this.camera, innerWidth, innerHeight);
@@ -612,10 +647,13 @@ export class Game implements World {
     setTimeout(() => flash.remove(), 900);
     audio.play("uplink");
     const lvl = this.prog.level - this.prog.pendingLevels + 1;
+    // perk_opened is W5's event. Today the draft opens the moment XP crosses the
+    // line, which is none of: lull, key, tap, safehouse, relay, tutorial.
     this.screens.perks(lvl, this.prog.rollPerks(), id => this.prog.perks.get(id) ?? 0, p => {
       const hpBefore = this.player.maxHp;
       this.prog.takePerk(p);
       this.player.mods = this.prog.mods;
+      track("perk_chosen", { rarity: p.rarity });
       if (this.player.maxHp > hpBefore) this.player.hp = this.player.maxHp;
       this.screens.hide();
       this.mode = "play";
@@ -626,7 +664,7 @@ export class Game implements World {
 
   cameraShake(a: number) { this.shake = Math.min(1, this.shake + a); }
 
-  explode(at: THREE.Vector3, radius: number, playerDmg: number, enemyDmg: number) {
+  explode(at: THREE.Vector3, radius: number, playerDmg: number, enemyDmg: number, cause?: DeathCause) {
     this.parts.burst(at, 60, new THREE.Color(1, 0.5, 0.12), 13, 0.45, 0.8, 0.6);
     this.parts.burst(at, 26, new THREE.Color(1, 0.9, 0.6), 7, 0.9, 0.35, 0.3, 0);
     this.parts.burst(at, 20, new THREE.Color(0.3, 0.27, 0.25), 3.5, 1.8, 1.8, 1, 1.5, 0.35);
@@ -635,7 +673,8 @@ export class Game implements World {
     this.cameraShake(clamp(1.2 - d / 25, 0.1, 0.8));
     audio.play("explode", 0, d);
     if (d < radius && this.player.alive) {
-      this.player.hurt(playerDmg * (1 - (d / radius) * 0.6));
+      const amount = playerDmg * (1 - (d / radius) * 0.6);
+      this.player.hurt(amount, playerDmg > 0 ? (cause ?? "explosion") : undefined);
       this.player.vel.add(this.player.pos.clone().sub(at).setY(0).normalize().multiplyScalar(9)).setY(5);
     }
     for (const e of this.enemies) {
@@ -785,6 +824,7 @@ export class Game implements World {
         this.hud.uplinkProgress(true, t.progress, inside ? `UPLINKING ${t.plaza.name.toUpperCase()} — HOLD THE AREA` : "SIGNAL LOST — RETURN TO THE RELAY");
         if (t.progress >= 1) {
           setTowerState(t, "online");
+          track("relay_online", { n: this.towers.filter(x => x.state === "online").length, t_b: secondsSinceWake() });
           this.prog.addXp(120);
           this.payBounties(this.prog.bounty("relay"));
           audio.play("uplink");
@@ -801,8 +841,10 @@ export class Game implements World {
     if (nearTower && !uplinking) {
       if (!this.hintFlags.has(nearTower.plaza.name)) { this.hintFlags.add(nearTower.plaza.name); this.hud.hint(this.input.touch ? "Tap USE to start the uplink" : "Press E to start the uplink", 4); }
       if (this.input.take("interact")) {
+        const n = this.towers.filter(x => x.state === "online").length + 1;
         setTowerState(nearTower, "uplinking");
         nearTower.progress = 0; nearTower.waveT = 1.5;
+        track("relay_started", { n, t_b: secondsSinceWake() });
         audio.play("alarm");
         this.hud.toast("UPLINK STARTED", "The Overseer knows you're here. Hold the relay!", 4);
       }
@@ -832,6 +874,11 @@ export class Game implements World {
           this.finale = { t: 0, active: false, done: true };
           this.save.won = true;
           this.writeSave();
+          track("victory", { t_b: secondsSinceWake() });
+          if (this.runOpen) {
+            this.runOpen = false;
+            track("run_end", { end: "victory", cause: null });
+          }
           for (const e of this.enemies) if (e.alive) e.hit(9999, e.pos, this);
           this.city.beacons.color.setRGB(0.2, 0.9, 1).multiplyScalar(3);
           this.mode = "victory";

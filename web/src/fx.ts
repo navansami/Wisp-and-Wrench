@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { Collision } from "./collision";
+import type { DeathCause } from "./analytics";
 
 // ------------------------------------------------------------------ particles
 
@@ -116,6 +117,8 @@ export class Flashes {
 export interface Shot {
   pos: THREE.Vector3; vel: THREE.Vector3; life: number; damage: number;
   friendly: boolean; mesh: THREE.Mesh; alive: boolean;
+  /** Who fired an enemy shot. Cleared when the shot is reused. */
+  cause?: DeathCause;
 }
 
 export type HitTest = (from: THREE.Vector3, to: THREE.Vector3, friendly: boolean, shot: Shot) => boolean;
@@ -139,7 +142,7 @@ export class Projectiles {
     s.mesh.geometry = friendly ? this.geoP : this.geoE;
     s.mesh.material = friendly ? this.matP : this.matE;
     s.pos.copy(p); s.vel.copy(dir).normalize().multiplyScalar(speed);
-    s.life = life; s.damage = damage; s.friendly = friendly; s.alive = true;
+    s.life = life; s.damage = damage; s.friendly = friendly; s.alive = true; s.cause = undefined;
     s.mesh.position.copy(p);
     s.mesh.lookAt(p.clone().add(s.vel));
     this.scene.add(s.mesh);
