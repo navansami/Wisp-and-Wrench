@@ -1,5 +1,12 @@
 import { isTouch } from "./util";
 
+/**
+ * While ConfirmDialog is open, Escape / Tab / Enter / Space belong to it.
+ * Stop them here as well so a bubble listener cannot also resume from pause.
+ */
+let uiModal = false;
+export function setUiModal(on: boolean) { uiModal = on; }
+
 /** Unified input: keyboard + mouse (pointer lock) and touch (virtual stick, drag-look, buttons). */
 export class Input {
   moveX = 0; moveY = 0;        // -1..1, y forward
@@ -58,7 +65,15 @@ export class Input {
 
   private onKey(e: KeyboardEvent, down: boolean) {
     const k = e.code;
-    if (down) { if (!this.keys.has(k)) this.keyPress(k); this.keys.add(k); } else this.keys.delete(k);
+    if (uiModal && (k === "Escape" || k === "Tab" || k === "Enter" || k === "Space" || k === "NumpadEnter")) {
+      e.stopPropagation();
+      // Don't preventDefault Enter/Space — that would swallow the focused button's activation.
+      if (k === "Escape" || k === "Tab") e.preventDefault();
+      return;
+    }
+    // A dialog that already consumed Escape sets defaultPrevented and stops the
+    // event. If one still arrives, don't treat it as a fresh pause press.
+    if (down) { if (!this.keys.has(k) && !e.defaultPrevented) this.keyPress(k); this.keys.add(k); } else this.keys.delete(k);
     if (["Space", "Tab"].includes(k)) e.preventDefault();
     this.updateKeys();
   }

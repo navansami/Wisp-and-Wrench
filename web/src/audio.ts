@@ -105,6 +105,9 @@ export class Audio {
       case "uplink": this.tone("sine", 330, 990, 1.2, 0.25); this.tone("triangle", 495, 1485, 1.4, 0.15); break;
       case "upgrade": [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone("triangle", f, f, 0.25, 0.2), i * 90)); break;
       case "death": this.tone("sawtooth", 400, 30, 1.6, 0.35); this.noise(1.2, "lowpass", 500, 1, 0.5); break;
+      case "confirmOpen": this.tone("sine", 196, 164, 0.2, 0.09); break;
+      // short power-down: the death cue, quieter, for a confirmed save wipe
+      case "powerdown": this.tone("sawtooth", 400, 30, 0.85, 0.14); this.noise(0.6, "lowpass", 500, 1, 0.18); break;
       case "trail": [784, 988, 1175, 1568].forEach((f, i) => setTimeout(() => this.tone("sine", f, f, 0.18, 0.14), i * 55)); break;
       case "core": [392, 523, 659, 784, 1046, 1318].forEach((f, i) => setTimeout(() => { this.tone("triangle", f, f, 0.5, 0.18); this.tone("sine", f * 2, f * 2, 0.4, 0.06); }, i * 85)); break;
       case "ui": this.tone("triangle", 1200, 1000, 0.05, 0.08); break;
