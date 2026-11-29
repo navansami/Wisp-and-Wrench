@@ -199,6 +199,15 @@ export class Progression {
     return done;
   }
 
+  /**
+   * Drop the current life (level, perks, combo, score, and the rest of the run).
+   * Does not write `rustwake-meta-v1` and does not record a Best Run.
+   */
+  resetLife() {
+    this.level = 1; this.xp = 0; this.score = 0; this.runKills = 0; this.combo = 0; this.comboT = 0; this.bestCombo = 0; this.runShards = 0; this.streak = 0; this.streakT = 0;
+    this.perks.clear(); this.mods = baseMods(); this.pendingLevels = 0; this.heat = 1; this.heatT = 0; this.heatKills = 0;
+  }
+
   /** End of a life: record bests, return the summary, reset the run. */
   endRun(end: RunEnd = "death") {
     const summary: RunSummary = { score: this.score, level: this.level, kills: this.runKills, combo: this.bestCombo, shards: this.runShards, perks: [...this.perks.entries()], record: this.score > this.meta.bestScore && this.score > 0, end };
@@ -208,8 +217,7 @@ export class Progression {
     this.meta.bestLevel = Math.max(this.meta.bestLevel, this.level);
     this.meta.runs++;
     this.saveMeta();
-    this.level = 1; this.xp = 0; this.score = 0; this.runKills = 0; this.combo = 0; this.comboT = 0; this.bestCombo = 0; this.runShards = 0; this.streak = 0; this.streakT = 0;
-    this.perks.clear(); this.mods = baseMods(); this.pendingLevels = 0; this.heat = 1; this.heatT = 0; this.heatKills = 0;
+    this.resetLife();
     return summary;
   }
 }

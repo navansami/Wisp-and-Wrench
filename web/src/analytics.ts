@@ -1,22 +1,8 @@
 /**
- * Funnel events. W10 replaces the body with the cookieless sink (and the opt-out).
- * Until then, events are named and kept in memory only — nothing is transmitted.
- * Callers must not pass personal data.
+ * Stub until W10 lands. Replace this file with that branch's analytics.ts;
+ * call sites already use track(name) and track(name, props).
  */
-export interface TrackProps { [key: string]: string | number | boolean }
-
-export interface TrackEvent { name: string; props?: TrackProps }
-
-const log: TrackEvent[] = [];
-
-export function track(name: string, props?: TrackProps) {
-  const ev: TrackEvent = props ? { name, props: { ...props } } : { name };
-  log.push(ev);
-  if (import.meta.env.DEV) {
-    (globalThis as { __rwTrack?: TrackEvent[] }).__rwTrack = log;
-  }
-}
-
-export function trackedEvents(): readonly TrackEvent[] {
-  return log;
+export function track(name: string, props?: Record<string, string | number | boolean>): void {
+  void name;
+  void props;
 }

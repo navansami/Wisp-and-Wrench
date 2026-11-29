@@ -297,6 +297,11 @@ export class Game implements World {
 
   private start(fresh: boolean) {
     audio.unlock();
+    if (fresh) {
+      // New game drops the life in memory. endRun would also rewrite meta (bests, runs).
+      this.prog.resetLife();
+      this.player.mods = this.prog.mods;
+    }
     this.applySave(fresh);
     this.screens.hide();
     this.mode = "play";
