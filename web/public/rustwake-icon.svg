@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="RUSTWAKE">
+  <title>RUSTWAKE</title>
+  <desc>Hex badge with rust-orange gear and cyan visor (Unit 7). Original work by Moebius for RUSTWAKE.</desc>
+  <defs>
+    <linearGradient id="visor-fill" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#3FE6F5"/>
+      <stop offset="30%" stop-color="#7AFFFF"/>
+      <stop offset="100%" stop-color="#64F7FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed field -->
+  <rect width="512" height="512" fill="#0E0F11"/>
+
+  <!-- Rounded pointy-top hex ring -->
+  <path fill="#C2492A" fill-rule="evenodd" d="M 236 65.55 A 40 40 0 0 1 276 65.55 L 410.94 143.45 A 40 40 0 0 1 430.94 178.09 L 430.94 333.91 A 40 40 0 0 1 410.94 368.55 L 276 446.45 A 40 40 0 0 1 236 446.45 L 101.06 368.55 A 40 40 0 0 1 81.06 333.91 L 81.06 178.09 A 40 40 0 0 1 101.06 143.45 Z M 265 81.2 A 18 18 0 0 0 247 81.2 L 109.12 160.8 A 18 18 0 0 0 100.12 176.39 L 100.12 335.61 A 18 18 0 0 0 109.12 351.2 L 247 430.8 A 18 18 0 0 0 265 430.8 L 402.88 351.2 A 18 18 0 0 0 411.88 335.61 L 411.88 176.39 A 18 18 0 0 0 402.88 160.8 Z"/>
+
+  <!-- Eight-tooth gear, visor housing cutout, thin 3/9 o'clock seams -->
+  <path fill="#C2492A" fill-rule="evenodd" d="M 237.57 111.17 L 274.43 111.17 L 287.49 144.36 L 312.68 154.79 L 345.38 140.56 L 371.44 166.62 L 357.21 199.32 L 367.64 224.51 L 400.83 237.57 L 400.83 274.43 L 367.64 287.49 L 357.21 312.68 L 371.44 345.38 L 345.38 371.44 L 312.68 357.21 L 287.49 367.64 L 274.43 400.83 L 237.57 400.83 L 224.51 367.64 L 199.32 357.21 L 166.62 371.44 L 140.56 345.38 L 154.79 312.68 L 144.36 287.49 L 111.17 274.43 L 111.17 237.57 L 144.36 224.51 L 154.79 199.32 L 140.56 166.62 L 166.62 140.56 L 199.32 154.79 L 224.51 144.36 Z M 188 204 L 324 204 L 366 246 L 366 251.5 L 390 251.5 L 390 260.5 L 366 260.5 L 366 270 L 324 312 L 188 312 L 146 270 L 146 260.5 L 122 260.5 L 122 251.5 L 146 251.5 L 146 246 Z"/>
+
+  <!-- Optional glow: soft cyan aura; icon remains legible if this group is stripped -->
+  <g id="visor-glow" fill="#3FE6F5">
+    <path opacity="0.14" d="M 143.19 255.33 A 11.8 11.8 0 0 1 145.63 249.31 Q 256 255.26 366.37 249.31 A 11.8 11.8 0 0 1 368.81 255.33 L 329.44 289.54 L 323.4 294.79 Q 256 306.59 188.6 294.79 L 182.56 289.54 Z"/>
+    <path opacity="0.36" d="M 151.88 256.37 A 8.64 8.64 0 0 1 153.83 251.55 Q 256 257.06 358.17 251.55 A 8.64 8.64 0 0 1 360.12 256.37 L 322.22 289.3 L 317.69 293.24 Q 256 304.04 194.31 293.24 L 189.78 289.3 Z"/>
+  </g>
+
+  <!-- Visor (Unit 7's eye): #3FE6F5-to-hot gradient; reads as solid cyan without the glow -->
+  <path fill="url(#visor-fill)" d="M 157.02 255.62 A 4 4 0 0 1 157.99 253.22 Q 256 258.5 354.01 253.22 A 4 4 0 0 1 354.98 255.62 L 317.65 288.06 L 313.12 292 Q 256 302 198.88 292 L 194.35 288.06 Z"/>
+</svg>
